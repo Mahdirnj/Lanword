@@ -1,4 +1,5 @@
 use crate::{
+    local_test::LocalTest,
     model::*,
     storage::Store,
     transport::{self, Channel},
@@ -43,6 +44,7 @@ pub struct Peer {
 }
 
 pub struct Lanword {
+    pub local_test: Option<LocalTest>,
     pub store: Mutex<Store>,
     pub peers: Mutex<HashMap<String, Peer>>,
     pub active: Mutex<HashMap<String, String>>,
@@ -54,7 +56,7 @@ pub struct Lanword {
 }
 
 impl Lanword {
-    pub fn new(store: Store) -> Result<Self> {
+    pub fn new(store: Store, local_test: Option<LocalTest>) -> Result<Self> {
         let identity = match store.config("identity")? {
             Some(key) if key.len() == 64 => key,
             Some(_) => return Err("Lanword identity has an invalid length".into()),
@@ -67,6 +69,7 @@ impl Lanword {
             }
         };
         Ok(Self {
+            local_test,
             store: Mutex::new(store),
             peers: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
@@ -133,7 +136,11 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
     let mut buffer = [0; 4096];
     let mut last = Instant::now() - Duration::from_secs(10);
     let mut previous = Vec::new();
-    let mut links = interfaces();
+    let mut links = if state.local_test.is_none() {
+        interfaces()
+    } else {
+        Vec::new()
+    };
     loop {
         let (contact, settings) = state.profile(false)?;
         let presence = if state.stopping.load(Ordering::Relaxed) {
@@ -150,8 +157,13 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
         };
         let frame = serde_json::to_vec(&beacon)?;
         if last.elapsed() >= Duration::from_secs(2) || frame != previous {
-            links = interfaces();
+            if state.local_test.is_none() {
+                links = interfaces();
+            }
             if visible {
+                if let Some(local_test) = state.local_test {
+                    let _ = socket.send_to(&frame, local_test.peer().udp());
+                }
                 for interface in &links {
                     if let (Some(broadcast), Ok(sender)) =
                         (interface.broadcast, UdpSocket::bind((interface.ip, 0)))
@@ -164,7 +176,11 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
             previous = frame;
             last = Instant::now();
             state.peers.lock().unwrap().retain(|_, peer| {
-                peer.seen.elapsed() < EXPIRY && on_link(peer.address.ip(), &links)
+                peer.seen.elapsed() < EXPIRY
+                    && state.local_test.map_or_else(
+                        || on_link(peer.address.ip(), &links),
+                        |test| peer.address == test.peer().tcp(),
+                    )
             });
         }
         if state.stopping.load(Ordering::Relaxed) {
@@ -173,7 +189,10 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
         let Ok((length, sender)) = socket.recv_from(&mut buffer) else {
             continue;
         };
-        if !on_link(sender.ip(), &links) {
+        if !state.local_test.map_or_else(
+            || on_link(sender.ip(), &links),
+            |test| sender == test.peer().udp(),
+        ) {
             continue;
         }
         let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..length]) else {
@@ -183,6 +202,9 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
             || !valid_peer(&beacon.contact.id)
             || beacon.contact.id == state.id
             || beacon.port == 0
+            || state
+                .local_test
+                .is_some_and(|test| beacon.port != test.peer().tcp().port())
             || !valid_contact(&beacon.contact)
         {
             continue;
@@ -224,7 +246,10 @@ fn valid_contact(contact: &Contact) -> bool {
 fn connect(state: &Lanword, peer: &Peer) -> Result<Channel> {
     if !state.available()
         || peer.seen.elapsed() >= EXPIRY
-        || !on_link(peer.address.ip(), &interfaces())
+        || !state.local_test.map_or_else(
+            || on_link(peer.address.ip(), &interfaces()),
+            |test| peer.address == test.peer().tcp(),
+        )
     {
         return Err("peer unavailable".into());
     }
@@ -522,8 +547,15 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
 }
 
 pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT))?;
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, CHAT_PORT))?;
+    let socket = UdpSocket::bind(state.local_test.map_or(
+        (Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT).into(),
+        LocalTest::udp,
+    ))?;
+    let listener = TcpListener::bind(
+        state
+            .local_test
+            .map_or((Ipv4Addr::UNSPECIFIED, CHAT_PORT).into(), LocalTest::tcp),
+    )?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let discovery = state.clone();
@@ -540,12 +572,20 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
                 Ok((stream, address))
                     if open.load(Ordering::Relaxed) < 24
                         && incoming.available()
-                        && on_link(address.ip(), &interfaces()) =>
+                        && incoming.local_test.map_or_else(
+                            || on_link(address.ip(), &interfaces()),
+                            |_| address.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST),
+                        ) =>
                 {
                     open.fetch_add(1, Ordering::Relaxed);
                     let (incoming, app, open) = (incoming.clone(), app.clone(), open.clone());
                     thread::spawn(move || {
-                        let _ = handle(Some(&app), &incoming, stream);
+                        let result = handle(Some(&app), &incoming, stream);
+                        if let Err(error) = result {
+                            if incoming.local_test.is_some() {
+                                eprintln!("Lanword local receiver: {error}");
+                            }
+                        }
                         open.fetch_sub(1, Ordering::Relaxed);
                     });
                 }
@@ -571,8 +611,14 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
                     let refresh = profiles
                         .get(&id)
                         .is_none_or(|time| time.elapsed() >= Duration::from_secs(20));
-                    if exchange(&sender, &peer, refresh).is_ok() && refresh {
-                        profiles.insert(id, Instant::now());
+                    match exchange(&sender, &peer, refresh) {
+                        Ok(()) if refresh => {
+                            profiles.insert(id, Instant::now());
+                        }
+                        Err(error) if sender.local_test.is_some() => {
+                            eprintln!("Lanword local sender: {error}")
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -624,7 +670,7 @@ mod tests {
         store
             .put("settings", &serde_json::to_vec(&settings).unwrap())
             .unwrap();
-        Arc::new(Lanword::new(store).unwrap())
+        Arc::new(Lanword::new(store, None).unwrap())
     }
 
     fn local_channel(from: &Lanword, to: &Arc<Lanword>, expected: Option<&str>) -> Result<Channel> {

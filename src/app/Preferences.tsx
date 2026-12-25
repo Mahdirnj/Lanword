@@ -156,7 +156,7 @@ export function Preferences({ snapshot, value, onChange, onClose, onSave, onBack
                 </Select.Content>
               </Select.Root>
             </div>
-            <label className="settings-line">{t.startup}<Switch checked={value.autostart} onCheckedChange={autostart => patch({ autostart })} /></label>
+            {!snapshot.localTest && <label className="settings-line">{t.startup}<Switch checked={value.autostart} onCheckedChange={autostart => patch({ autostart })} /></label>}
             <label className="settings-line">{t.privacy}<Switch checked={value.privateNotifications} onCheckedChange={privateNotifications => patch({ privateNotifications })} /></label>
           </>}
           {tab === "storage" && <div className="storage-view">

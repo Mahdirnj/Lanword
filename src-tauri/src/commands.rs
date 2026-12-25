@@ -41,6 +41,7 @@ pub struct Snapshot {
     settings: Settings,
     conversations: Vec<Conversation>,
     network_error: Option<String>,
+    local_test: bool,
 }
 
 fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
@@ -93,6 +94,7 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
         settings: store.settings()?,
         conversations,
         network_error: state.network_error.lock().unwrap().clone(),
+        local_test: state.local_test.is_some(),
     })
 }
 
@@ -121,6 +123,9 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
     let store = state.store.lock().unwrap();
     let old = reply(store.settings())?;
     settings.presence = old.presence;
+    if state.local_test.is_some() {
+        settings.autostart = false;
+    }
     if old.autostart != settings.autostart {
         let manager = app.autolaunch();
         let result = if settings.autostart {

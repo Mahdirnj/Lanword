@@ -1,9 +1,11 @@
 mod commands;
+mod local_test;
 mod model;
 mod network;
 mod storage;
 mod transport;
 
+use local_test::LocalTest;
 use model::Presence;
 use network::Lanword;
 use std::{sync::Arc, time::Duration};
@@ -22,6 +24,7 @@ fn show(app: &AppHandle) {
 }
 
 pub fn run() {
+    let local_test = LocalTest::from_args();
     tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
@@ -39,9 +42,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             let root = app.path().app_local_data_dir()?;
-            let state = match storage::Store::open(root).and_then(Lanword::new) {
+            let store = match local_test {
+                Some(test) => test.store(&root),
+                None => storage::Store::open(root),
+            };
+            let state = match store.and_then(|store| Lanword::new(store, local_test)) {
                 Ok(state) => Arc::new(state),
                 Err(error) => {
                     use tauri_plugin_dialog::DialogExt;
@@ -55,6 +62,12 @@ pub fn run() {
             app.manage(state.clone());
             if let Err(error) = network::start(app.handle().clone(), state.clone()) {
                 *state.network_error.lock().unwrap() = Some(error.to_string());
+            }
+            if let Some(test) = local_test {
+                if let Some(window) = app.get_webview_window("main") {
+                    test.configure_window(&window)?;
+                }
+                return Ok(());
             }
             let open =
                 MenuItem::with_id(app, "open", "Open Lanword / باز کردن", true, None::<&str>)?;
@@ -115,7 +128,16 @@ pub fn run() {
                         && !state.stopping.load(std::sync::atomic::Ordering::Relaxed)
                     {
                         api.prevent_close();
-                        let _ = window.hide();
+                        if state.local_test.is_some() {
+                            state.stop();
+                            let app = window.app_handle().clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(330));
+                                app.exit(0);
+                            });
+                        } else {
+                            let _ = window.hide();
+                        }
                     }
                 }
             }

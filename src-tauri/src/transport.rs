@@ -42,6 +42,9 @@ pub struct Channel {
 
 impl Channel {
     pub fn connect(mut stream: TcpStream, private: &[u8], expected: Option<&str>) -> Result<Self> {
+        // Windows can inherit nonblocking mode from the listening socket.
+        // The framed handshake uses blocking reads with explicit timeouts.
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(8)))?;
         stream.set_write_timeout(Some(Duration::from_secs(8)))?;
         stream.set_nodelay(true)?;

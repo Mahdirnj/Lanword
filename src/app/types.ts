@@ -38,6 +38,7 @@ export interface Snapshot {
   settings: Settings;
   conversations: Conversation[];
   networkError: string | null;
+  localTest: boolean;
 }
 
 export interface Message {
