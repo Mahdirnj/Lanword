@@ -1,0 +1,53 @@
+export type Presence = "online" | "away" | "busy" | "offline";
+export type Layout = "tabs" | "separate" | "main";
+
+export interface Settings {
+  name: string;
+  avatar: number;
+  photo: string | null;
+  presence: Presence;
+  language: "en" | "fa";
+  theme: "system" | "light" | "dark";
+  layout: Layout;
+  autostart: boolean;
+  privateNotifications: boolean;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  username: string;
+  avatar: number;
+  photo: string | null;
+}
+
+export interface Conversation {
+  contact: Contact;
+  presence: Presence;
+  unread: number;
+  last: string | null;
+  lastFile: boolean;
+  time: number | null;
+  pinned: boolean;
+  muted: boolean;
+}
+
+export interface Snapshot {
+  id: string;
+  username: string;
+  settings: Settings;
+  conversations: Conversation[];
+  networkError: string | null;
+}
+
+export interface Message {
+  id: string;
+  outgoing: boolean;
+  text: string;
+  time: number;
+  delivery: "queued" | "delivered" | "read";
+  file: { name: string; mime: string; size: number } | null;
+  transfer: "offered" | "accepted" | "rejected" | "cancelled" | "complete" | null;
+  progress: number;
+  reply: string | null;
+}

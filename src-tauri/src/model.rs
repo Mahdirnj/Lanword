@@ -1,0 +1,126 @@
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub const FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+pub const TEXT_LIMIT: usize = 16_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Presence {
+    #[default]
+    Online,
+    Away,
+    Busy,
+    Offline,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub name: String,
+    pub avatar: u8,
+    pub photo: Option<String>,
+    pub presence: Presence,
+    pub language: Language,
+    pub theme: Theme,
+    pub layout: Layout,
+    pub autostart: bool,
+    pub private_notifications: bool,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Fa,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    #[default]
+    Tabs,
+    Separate,
+    Main,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Contact {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub avatar: u8,
+    pub photo: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: Uuid,
+    pub peer: String,
+    pub outgoing: bool,
+    pub text: String,
+    pub time: i64,
+    pub delivery: String,
+    pub file: Option<Attachment>,
+    pub transfer: Option<String>,
+    pub progress: u64,
+    pub reply: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Packet {
+    Message {
+        id: Uuid,
+        text: String,
+        file: Option<Attachment>,
+        reply: Option<Uuid>,
+    },
+    Read(Uuid),
+    Decision {
+        id: Uuid,
+        outgoing: bool,
+        status: String,
+    },
+    Download {
+        id: Uuid,
+        offset: u64,
+    },
+    Profile,
+    Contact(Contact),
+    Ack,
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub fn valid_peer(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}

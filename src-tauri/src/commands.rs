@@ -1,0 +1,569 @@
+use crate::{model::*, network::Lanword};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
+use uuid::Uuid;
+
+type Reply<T> = std::result::Result<T, String>;
+type AppState<'a> = State<'a, Arc<Lanword>>;
+
+fn reply<T>(result: Result<T>) -> Reply<T> {
+    result.map_err(|error| error.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    contact: Contact,
+    presence: Presence,
+    unread: u32,
+    last: Option<String>,
+    last_file: bool,
+    time: Option<i64>,
+    pinned: bool,
+    muted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    id: String,
+    username: String,
+    settings: Settings,
+    conversations: Vec<Conversation>,
+    network_error: Option<String>,
+}
+
+fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
+    let active = state.peers.lock().unwrap().clone();
+    let store = state.store.lock().unwrap();
+    let mut contacts: std::collections::BTreeMap<_, _> = store
+        .contacts()?
+        .into_iter()
+        .map(|contact| (contact.id.clone(), contact))
+        .collect();
+    for (id, peer) in &active {
+        contacts
+            .entry(id.clone())
+            .or_insert_with(|| peer.contact.clone());
+    }
+    let mut conversations = Vec::new();
+    for (id, contact) in contacts {
+        let (last, last_file, time) = store.connection.query_row(
+            "SELECT text,file IS NOT NULL,time FROM messages WHERE peer=?1 ORDER BY time DESC,rowid DESC LIMIT 1",
+            [&id], |r| Ok((Some(r.get(0)?), r.get(1)?, Some(r.get(2)?))),
+        ).optional()?.unwrap_or((None, false, None));
+        let unread = store.connection.query_row(
+            "SELECT count(*) FROM messages WHERE peer=?1 AND outgoing=0 AND delivery='delivered'",
+            [&id],
+            |r| r.get(0),
+        )?;
+        let (pinned, muted) = store
+            .connection
+            .query_row(
+                "SELECT pinned,muted FROM preferences WHERE peer=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        conversations.push(Conversation {
+            contact,
+            presence: active.get(&id).map_or(Presence::Offline, |p| p.presence),
+            unread,
+            last,
+            last_file,
+            time,
+            pinned,
+            muted,
+        });
+    }
+    Ok(Snapshot {
+        id: state.id.clone(),
+        username: state.username.clone(),
+        settings: store.settings()?,
+        conversations,
+        network_error: state.network_error.lock().unwrap().clone(),
+    })
+}
+
+#[tauri::command]
+pub fn snapshot(state: AppState<'_>) -> Reply<Snapshot> {
+    reply(load_snapshot(&state))
+}
+
+#[tauri::command]
+pub fn timeline(state: AppState<'_>, peer: String, limit: u32) -> Reply<Vec<Message>> {
+    reply(state.store.lock().unwrap().timeline(&peer, limit.max(60)))
+}
+
+#[tauri::command]
+pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings) -> Reply<()> {
+    settings.name = settings.name.trim().to_owned();
+    if settings.name.chars().count() > 60
+        || settings.name.len() > 240
+        || settings.avatar >= 6
+        || settings.photo.as_ref().is_some_and(|photo| {
+            photo.len() > 32_000 || !photo.starts_with("data:image/jpeg;base64,")
+        })
+    {
+        return Err("invalid profile".into());
+    }
+    let store = state.store.lock().unwrap();
+    let old = reply(store.settings())?;
+    settings.presence = old.presence;
+    if old.autostart != settings.autostart {
+        let manager = app.autolaunch();
+        let result = if settings.autostart {
+            manager.enable()
+        } else {
+            manager.disable()
+        };
+        result.map_err(|e| e.to_string())?;
+    }
+    reply(store.put(
+        "settings",
+        &serde_json::to_vec(&settings).map_err(|e| e.to_string())?,
+    ))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(())
+}
+
+pub fn presence(app: &AppHandle, state: &Lanword, value: Presence) -> Result<()> {
+    let store = state.store.lock().unwrap();
+    let mut settings = store.settings()?;
+    settings.presence = value;
+    store.put("settings", &serde_json::to_vec(&settings)?)?;
+    let _ = app.emit("lanword-change", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_presence(app: AppHandle, state: AppState<'_>, value: Presence) -> Reply<()> {
+    reply(presence(&app, &state, value))
+}
+
+fn known(state: &Lanword, peer: &str) -> Result<()> {
+    if !valid_peer(peer) || peer == state.id {
+        return Err("invalid peer".into());
+    }
+    let nearby = state
+        .peers
+        .lock()
+        .unwrap()
+        .get(peer)
+        .map(|p| p.contact.clone());
+    let store = state.store.lock().unwrap();
+    let exists: bool = store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM contacts WHERE id=?1)",
+        [peer],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        store.contact(&nearby.ok_or("unknown peer")?)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn send_message(
+    state: AppState<'_>,
+    peer: String,
+    text: String,
+    reply_to: Option<Uuid>,
+) -> Reply<()> {
+    reply((|| {
+        let text = text.trim().to_owned();
+        if text.is_empty() || text.len() > TEXT_LIMIT {
+            return Err("invalid message length".into());
+        }
+        known(&state, &peer)?;
+        state.store.lock().unwrap().insert(&Message {
+            id: Uuid::new_v4(),
+            peer,
+            outgoing: true,
+            text,
+            time: now(),
+            delivery: "queued".into(),
+            file: None,
+            transfer: None,
+            progress: 0,
+            reply: reply_to,
+        })?;
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+pub fn read_messages(
+    window: WebviewWindow,
+    state: AppState<'_>,
+    peer: String,
+    ids: Vec<Uuid>,
+) -> Reply<bool> {
+    if !window.is_focused().unwrap_or(false) || ids.is_empty() {
+        return Ok(false);
+    }
+    if state.active.lock().unwrap().get(window.label()) != Some(&peer) {
+        return Ok(false);
+    }
+    reply(
+        state
+            .store
+            .lock()
+            .unwrap()
+            .mark_read(&peer, &ids[..ids.len().min(3000)]),
+    )?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn active_chat(window: WebviewWindow, state: AppState<'_>, peer: Option<String>) {
+    let mut active = state.active.lock().unwrap();
+    if let Some(peer) = peer {
+        active.insert(window.label().into(), peer);
+    } else {
+        active.remove(window.label());
+    }
+}
+
+#[tauri::command]
+pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Reply<()> {
+    reply((|| {
+        known(&state, &peer)?;
+        let layout = state.store.lock().unwrap().settings()?.layout;
+        if layout == Layout::Main {
+            return Ok(());
+        }
+        let label = if layout == Layout::Tabs {
+            "chats".into()
+        } else {
+            format!("chat-{peer}")
+        };
+        if let Some(window) = app.get_webview_window(&label) {
+            window.show()?;
+            window.unminimize()?;
+            window.set_focus()?;
+            window.emit("lanword-open-chat", &peer)?;
+        } else {
+            WebviewWindowBuilder::new(
+                &app,
+                &label,
+                WebviewUrl::App(format!("index.html?peer={peer}").into()),
+            )
+            .title("Lanword")
+            .inner_size(600., 610.)
+            .min_inner_size(340., 400.)
+            .additional_browser_args("--disable-background-networking --disable-component-update --disable-sync --no-first-run")
+            .build()?;
+        }
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+pub fn preference(state: AppState<'_>, peer: String, pinned: bool, muted: bool) -> Reply<()> {
+    reply((|| {
+        known(&state, &peer)?;
+        state.store.lock().unwrap().connection.execute(
+            "INSERT INTO preferences VALUES(?1,?2,?3) ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted",
+            params![peer, pinned, muted],
+        )?;
+        Ok(())
+    })())
+}
+
+fn local_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        let drive = match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) if path.is_absolute() => drive,
+            _ => return false,
+        };
+        let root = [u16::from(drive), u16::from(b':'), u16::from(92u8), 0];
+        // Fixed, removable, optical and RAM drives are local. Network drives return 4.
+        matches!(
+            unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) },
+            2 | 3 | 5 | 6
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+
+fn mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn worker<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'static) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || reply(task()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn offer_file(
+    app: AppHandle,
+    state: AppState<'_>,
+    peer: String,
+    path: Option<PathBuf>,
+) -> Reply<()> {
+    let state = state.inner().clone();
+    worker(move || {
+        known(&state, &peer)?;
+        let source = match path {
+            Some(path) => path,
+            None => {
+                let Some(path) = app.dialog().file().blocking_pick_file() else {
+                    return Ok(());
+                };
+                path.into_path()?
+            }
+        };
+        if !local_path(&source) || !local_path(&source.canonicalize()?) {
+            return Err("select a local file".into());
+        }
+        let mut input = File::open(&source)?;
+        let metadata = input.metadata()?;
+        let size = metadata.len();
+        if !metadata.is_file() || size > FILE_LIMIT {
+            return Err("file must be 4 GiB or smaller".into());
+        }
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("invalid file name")?
+            .to_owned();
+        if name.len() > 512 {
+            return Err("file name is too long".into());
+        }
+        let id = Uuid::new_v4();
+        let file = state.store.lock().unwrap().file(&peer, id, true);
+        let partial = file.with_extension("part");
+        let copied = (|| -> Result<()> {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&partial)?;
+            if std::io::copy(&mut input.by_ref().take(size + 1), &mut output)? != size {
+                return Err("file size changed during copy".into());
+            }
+            output.sync_all()?;
+            drop(output);
+            fs::rename(&partial, &file)?;
+            Ok(())
+        })();
+        if copied.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        copied?;
+        state.store.lock().unwrap().insert(&Message {
+            id,
+            peer,
+            outgoing: true,
+            text: String::new(),
+            time: now(),
+            delivery: "queued".into(),
+            file: Some(Attachment {
+                name,
+                size,
+                mime: mime(&source).into(),
+            }),
+            transfer: Some("offered".into()),
+            progress: 0,
+            reply: None,
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn decide_file(
+    state: AppState<'_>,
+    peer: String,
+    id: Uuid,
+    outgoing: bool,
+    decision: String,
+) -> Reply<()> {
+    if !matches!(decision.as_str(), "accepted" | "rejected" | "cancelled") {
+        return Err("invalid decision".into());
+    }
+    reply(
+        state
+            .store
+            .lock()
+            .unwrap()
+            .decide(&peer, outgoing, id, &decision),
+    )
+}
+
+fn attachment(
+    state: &Lanword,
+    peer: &str,
+    id: Uuid,
+    outgoing: bool,
+) -> Result<(PathBuf, Attachment)> {
+    let store = state.store.lock().unwrap();
+    let message = store
+        .message(peer, outgoing, id)?
+        .ok_or("message not found")?;
+    if !outgoing && message.transfer.as_deref() != Some("complete") {
+        return Err("file is still incomplete".into());
+    }
+    Ok((
+        store.file(peer, id, outgoing),
+        message.file.ok_or("attachment not found")?,
+    ))
+}
+
+#[tauri::command]
+pub async fn preview(
+    state: AppState<'_>,
+    peer: String,
+    id: Uuid,
+    outgoing: bool,
+) -> Reply<Option<String>> {
+    let state = state.inner().clone();
+    worker(move || {
+        let (path, file) = attachment(&state, &peer, id, outgoing)?;
+        if !file.mime.starts_with("image/") || file.size > 4 * 1024 * 1024 {
+            return Ok(None);
+        }
+        let data = fs::read(path)?;
+        let kind = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "png"
+        } else if data.starts_with(b"\xff\xd8\xff") {
+            "jpeg"
+        } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            "gif"
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+            "webp"
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(format!(
+            "data:image/{kind};base64,{}",
+            STANDARD.encode(data)
+        )))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_file(
+    app: AppHandle,
+    state: AppState<'_>,
+    peer: String,
+    id: Uuid,
+    outgoing: bool,
+) -> Reply<()> {
+    let state = state.inner().clone();
+    worker(move || {
+        let (source, file) = attachment(&state, &peer, id, outgoing)?;
+        let name: String = file
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(());
+        };
+        let path = path.into_path()?;
+        let parent = path.parent().ok_or("invalid destination")?;
+        if !local_path(&path) || !local_path(&parent.canonicalize()?) {
+            return Err("select a local destination".into());
+        }
+        if path.exists() {
+            return Err("choose a new filename to avoid replacing an existing file".into());
+        }
+        let mut input = File::open(source)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+        if result.is_err() {
+            drop(output);
+            let _ = fs::remove_file(&path);
+        }
+        result?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn reveal_file(state: AppState<'_>, peer: String, id: Uuid, outgoing: bool) -> Reply<()> {
+    reply((|| {
+        let (path, _) = attachment(&state, &peer, id, outgoing)?;
+        if !path.is_file() {
+            return Err("local attachment not found".into());
+        }
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()?;
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+pub async fn backup(app: AppHandle, state: AppState<'_>) -> Reply<bool> {
+    let state = state.inner().clone();
+    worker(move || {
+        let Some(path) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(false);
+        };
+        let path = path.into_path()?;
+        if !local_path(&path) {
+            return Err("select a local destination".into());
+        }
+        let path = path.canonicalize()?;
+        let store = state.store.lock().unwrap();
+        if !local_path(&path) || path.starts_with(store.root.canonicalize()?) {
+            return Err("select a local folder outside Lanword data".into());
+        }
+        let name = format!("Lanword-backup-{}", now());
+        let staging = path.join(format!("{name}.partial"));
+        store.backup(&staging)?;
+        fs::rename(staging, path.join(name))?;
+        Ok(true)
+    })
+    .await
+}

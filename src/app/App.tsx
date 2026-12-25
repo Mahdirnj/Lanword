@@ -1,19 +1,170 @@
-import { Card, Flex, Heading, Text, Theme } from "@radix-ui/themes";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Button, Spinner, Theme } from "@radix-ui/themes";
+import { Cross2Icon } from "@radix-ui/react-icons";
+import { Chat } from "./Chat";
+import { Directory } from "./Directory";
+import { Onboarding, Preferences } from "./Preferences";
+import { strings } from "./strings";
+import type { Message, Settings, Snapshot } from "./types";
+import { ToolButton } from "./ui";
+import "./app.css";
+import "./chat.css";
+
+const initialPeer = new URLSearchParams(location.search).get("peer");
+const chatWindow = Boolean(initialPeer);
+const clock = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export default function App() {
-  return (
-    <Theme accentColor="teal" grayColor="slate">
-      <Flex asChild direction="column" gap="4" p="4">
-        <main>
-          <Heading as="h1" size="5">مسنجر</Heading>
-          <Card>
-            <Heading as="h2" size="3" mb="2">پیام‌رسان شبکه محلی</Heading>
-            <Text as="p" size="2" color="gray">
-              ارتباط شبکه هنوز راه‌اندازی نشده است.
-            </Text>
-          </Card>
-        </main>
-      </Flex>
-    </Theme>
-  );
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [peer, setPeer] = useState(initialPeer);
+  const [tabs, setTabs] = useState(initialPeer ? [initialPeer] : []);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [limit, setLimit] = useState(60);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState("");
+  const [preferences, setPreferences] = useState<Settings>();
+  const [setupLanguage, setSetupLanguage] = useState<Settings["language"]>();
+  const [systemDark, setSystemDark] = useState(() => clock().matches);
+  const [error, setError] = useState("");
+  const generation = useRef(0);
+  const request = useRef(0);
+  const position = useRef({ peer, limit });
+  position.current = { peer, limit };
+  const language = preferences?.language ?? setupLanguage ?? snapshot?.settings.language ?? "en";
+  const t = strings[language];
+  const settingTheme = preferences?.theme ?? snapshot?.settings.theme ?? "system";
+  const mode = settingTheme === "system" ? (systemDark ? "dark" : "light") : settingTheme;
+  const direction = language === "fa" ? "rtl" : "ltr";
+
+  const refresh = useCallback(async () => {
+    const current = position.current;
+    const id = ++request.current;
+    const epoch = generation.current;
+    try {
+      const [data, timeline] = await Promise.all([
+        invoke<Snapshot>("snapshot"),
+        current.peer ? invoke<Message[]>("timeline", current) : Promise.resolve([]),
+      ]);
+      if (epoch !== generation.current || id !== request.current) return;
+      setSnapshot(data);
+      if (current.peer === position.current.peer) setMessages(timeline);
+    } catch (reason) {
+      if (epoch === generation.current && id === request.current) setError(String(reason));
+    }
+  }, []);
+
+  const action = useCallback(async (command: string, args?: Record<string, unknown>) => {
+    setError("");
+    try {
+      const result = await invoke(command, args);
+      await refresh();
+      return result !== false;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    }
+  }, [refresh]);
+
+  const select = useCallback((id: string | null) => {
+    if (position.current.peer === id) return;
+    setPeer(id); setMessages([]); setLimit(60);
+  }, []);
+
+  useEffect(() => {
+    const media = clock();
+    const change = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dir = direction;
+    document.documentElement.dataset.theme = mode;
+  }, [language, direction, mode]);
+
+  useEffect(() => {
+    let active = true;
+    let release: (() => void) | undefined;
+    generation.current += 1;
+    void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 1150);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    void listen("lanword-change", onFocus).then(unlisten => {
+      if (active) release = unlisten; else unlisten();
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      generation.current += 1;
+      clearInterval(timer); release?.();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    let active = true;
+    let release: (() => void) | undefined;
+    if (!chatWindow) return;
+    void listen<string>("lanword-open-chat", event => {
+      const id = event.payload;
+      setTabs(current => current.includes(id) ? current : [...current, id]);
+      select(id);
+    }).then(unlisten => { if (active) release = unlisten; else unlisten(); }).catch(() => undefined);
+    return () => { active = false; release?.(); };
+  }, [select]);
+
+  useEffect(() => {
+    void invoke("active_chat", { peer }).then(refresh).catch(reason => setError(String(reason)));
+  }, [peer, limit, refresh]);
+
+  function open(id: string) {
+    if (snapshot?.settings.layout === "main") select(id);
+    else void action("open_chat", { peer: id });
+  }
+
+  function closeTab(id: string) {
+    const remaining = tabs.filter(tab => tab !== id);
+    setTabs(remaining);
+    if (id === peer) select(remaining[remaining.length - 1] ?? null);
+  }
+
+  return <Theme appearance={mode} accentColor="indigo" grayColor="slate" radius="medium">
+    <div className="shell">
+      {error && !preferences && <div className="feedback" data-error="true" role="alert">
+        <span><strong>{t.failed}</strong><small dir="auto">{error}</small></span>
+        <ToolButton label={t.close} onClick={() => setError("")}><Cross2Icon /></ToolButton>
+      </div>}
+      {!snapshot && <div className="app-loading">
+        {error ? <Button variant="soft" onClick={() => { setError(""); void refresh(); }}>{t.retry}</Button> : <><Spinner />{t.loading}</>}
+      </div>}
+      {snapshot && !snapshot.settings.name && <Onboarding snapshot={snapshot}
+        language={language} onLanguage={setSetupLanguage} onSave={async settings => {
+          const saved = await action("set_settings", { settings });
+          if (saved) setSetupLanguage(undefined);
+          return saved;
+        }} />}
+      {snapshot?.settings.name && !chatWindow && !peer &&
+        <Directory snapshot={snapshot} t={t} open={open} onSettings={() => setPreferences(snapshot.settings)} query={query} onQuery={setQuery} onPresence={value => void action("set_presence", { value })} />}
+      {snapshot?.settings.name && chatWindow && tabs.length > 1 && <div className="chat-tabs" aria-label={t.chats}>
+        {tabs.map(id => <div key={id} className="chat-tab" data-active={id === peer}>
+          <button type="button" aria-pressed={id === peer} onClick={() => select(id)} dir="auto">
+            {snapshot.conversations.find(item => item.contact.id === id)?.contact.name ?? t.conversation}
+          </button>
+          <ToolButton label={t.close} onClick={() => closeTab(id)}><Cross2Icon /></ToolButton>
+        </div>)}
+      </div>}
+      {snapshot?.settings.name && peer && <Chat key={peer} peer={peer} messages={messages} settings={snapshot.settings} t={t} action={action}
+        conversation={snapshot.conversations.find(item => item.contact.id === peer)}
+        onBack={chatWindow ? undefined : () => select(null)}
+        onLoad={() => setLimit(value => value + 60)} canLoad={messages.length >= limit}
+        draft={drafts[peer] ?? ""} onDraft={value => setDrafts(current => ({ ...current, [peer]: value }))} />}
+      {snapshot && preferences && <Preferences snapshot={snapshot} value={preferences} onChange={setPreferences} onClose={() => { setError(""); setPreferences(undefined); }} error={error}
+        onSave={settings => action("set_settings", { settings })} onBackup={() => action("backup")} />}
+    </div>
+  </Theme>;
 }
