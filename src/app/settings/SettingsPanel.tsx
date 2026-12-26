@@ -5,6 +5,7 @@ import { CheckIcon, DesktopIcon, MoonIcon, SunIcon, ResetIcon } from "@radix-ui/
 import { LanguageSelect, ProfileFields } from "../Preferences";
 import { strings } from "../strings";
 import type { Settings, Snapshot } from "../types";
+import { NetworkHealth, StorageUsage } from "./Diagnostics";
 import { SoundSettings } from "./SoundSettings";
 import "./settings.css";
 
@@ -204,8 +205,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
             </Tabs.Content>
           </Tabs.Root>}
           {tab === "network" && <>
-            {snapshot.networkError && <p className="inline-error">{t.networkError}</p>}
-            <div className="settings-line">{t.peers}<b>{snapshot.conversations.filter(item => item.available).length.toLocaleString(value.language)}</b></div>
+            <NetworkHealth language={value.language} />
             <h3 className="network-title">{t.connection}</h3>
             <div className="option-list">
               {(["timeoutMs", "udp", "tcp"] as const).map(field => {
@@ -259,6 +259,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
             </section>
           </>}
           {tab === "history" && <>
+            <StorageUsage language={value.language} key={removed} />
             <h3>{t.storage}</h3>
             <code className="download-path" dir="ltr">{snapshot.historyDirectory}</code>
             <div className="history-backup">

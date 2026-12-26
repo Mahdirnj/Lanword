@@ -67,7 +67,7 @@ pub struct Snapshot {
     public_unread: u32,
 }
 
-fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
+fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
     let active = state.reachable_peers();
     let typing = {
         let mut indicators = state.typing.lock().unwrap();
@@ -76,11 +76,14 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
     };
     let store = state.store.lock().unwrap();
     let mut contacts: std::collections::BTreeMap<_, _> = store
-        .contacts()?
+        .contacts(only)?
         .into_iter()
         .map(|contact| (contact.id.clone(), contact))
         .collect();
     for (id, peer) in &active {
+        if only.is_some_and(|key| key != id) {
+            continue;
+        }
         contacts
             .entry(id.clone())
             .or_insert_with(|| peer.contact.clone());
@@ -129,9 +132,9 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
          LEFT JOIN shared_messages m ON m.rowid=(
            SELECT rowid FROM shared_messages WHERE room=r.id ORDER BY time DESC,rowid DESC LIMIT 1
          )
-         LEFT JOIN preferences p ON p.peer=r.id",
+         LEFT JOIN preferences p ON p.peer=r.id WHERE ?1 IS NULL OR r.id=?1",
     )?;
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query([only])?;
     while let Some(row) = rows.next()? {
         let room: rooms::Room = serde_json::from_str(&row.get::<_, String>(0)?)?;
         if !room.visible(&state.id, rooms::departure(&store.connection, &room.id)?) {
@@ -189,8 +192,8 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
 }
 
 #[tauri::command]
-pub fn snapshot(state: AppState<'_>) -> Reply<Snapshot> {
-    reply(load_snapshot(&state))
+pub fn snapshot(state: AppState<'_>, only: Option<String>) -> Reply<Snapshot> {
+    reply(load_snapshot(&state, only.as_deref()))
 }
 
 #[tauri::command]
@@ -274,6 +277,7 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
         }
         return Err(error);
     }
+    state.profile_changed();
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -335,6 +339,8 @@ pub fn presence(app: &AppHandle, state: &Lanword, value: Presence) -> Result<()>
     let mut settings = store.settings()?;
     settings.presence = value;
     store.put("settings", &serde_json::to_vec(&settings)?)?;
+    drop(store);
+    state.profile_changed();
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -368,6 +374,7 @@ fn known(state: &Lanword, peer: &str) -> Result<()> {
 
 #[tauri::command]
 pub fn send_message(
+    app: AppHandle,
     state: AppState<'_>,
     peer: String,
     text: String,
@@ -379,7 +386,7 @@ pub fn send_message(
         let text = text_message(&text, store.settings()?.preserve_spaces)?.to_owned();
         store.insert(&Message {
             id: Uuid::new_v4(),
-            peer,
+            peer: peer.clone(),
             outgoing: true,
             text,
             time: now(),
@@ -390,6 +397,9 @@ pub fn send_message(
             reply: reply_to,
             author: None,
         })?;
+        drop(store);
+        state.wake(&peer);
+        let _ = app.emit("lanword-change", &peer);
         Ok(())
     })())
 }
@@ -452,6 +462,10 @@ pub fn broadcast_message(
             )?;
         }
         transaction.commit()?;
+        drop(store);
+        for recipient in &recipients {
+            state.wake(&recipient.contact.id);
+        }
         let _ = app.emit("lanword-change", ());
         Ok(recipients.len())
     })())
@@ -465,14 +479,15 @@ pub fn create_room(
     recipients: Vec<String>,
 ) -> Reply<String> {
     let id = reply(rooms::create(&state, name, recipients))?;
+    state.wake_all();
     let _ = app.emit("lanword-change", ());
     Ok(id)
 }
 
 #[tauri::command]
 pub fn send_shared(app: AppHandle, state: AppState<'_>, peer: String, text: String) -> Reply<()> {
-    reply(rooms::send(&state, peer, &text, None))?;
-    let _ = app.emit("lanword-change", ());
+    reply(rooms::send(&state, peer.clone(), &text, None))?;
+    let _ = app.emit("lanword-change", &peer);
     Ok(())
 }
 
@@ -486,6 +501,7 @@ pub fn edit_room(
     recipients: Vec<String>,
 ) -> Reply<()> {
     reply(rooms::edit(&state, &peer, revision, name, recipients))?;
+    state.wake_all();
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -493,6 +509,7 @@ pub fn edit_room(
 #[tauri::command]
 pub fn remove_room(app: AppHandle, state: AppState<'_>, peer: String, delete: bool) -> Reply<()> {
     reply(rooms::remove_or_leave(&state, &peer, delete))?;
+    state.wake_all();
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -517,9 +534,8 @@ pub fn read_messages(
             .unwrap()
             .mark_read(&peer, &ids[..ids.len().min(3000)]),
     )?;
-    if peer == rooms::PUBLIC {
-        let _ = window.emit_to("main", "lanword-change", ());
-    }
+    state.wake(&peer);
+    let _ = window.emit("lanword-change", &peer);
     Ok(true)
 }
 
@@ -705,13 +721,14 @@ pub fn close_chat_window(window: WebviewWindow) -> Reply<()> {
 }
 
 #[tauri::command]
-pub fn preference(state: AppState<'_>, peer: String, pinned: bool, muted: bool) -> Reply<()> {
+pub fn preference(app: AppHandle, state: AppState<'_>, peer: String, pinned: bool, muted: bool) -> Reply<()> {
     reply((|| {
         known_conversation(&state, &peer)?;
         state.store.lock().unwrap().connection.execute(
             "INSERT INTO preferences VALUES(?1,?2,?3) ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted",
             params![peer, pinned, muted],
         )?;
+        let _ = app.emit("lanword-change", "directory");
         Ok(())
     })())
 }
@@ -800,13 +817,16 @@ pub async fn offer_file(
         let attachment = Attachment { name, size, mime: mime(&source).into() };
         if rooms::is_shared(&peer) {
             let name = attachment.name.clone();
-            let result = rooms::send(&state, peer, &name, Some((id, attachment)));
+            let result = rooms::send(&state, peer.clone(), &name, Some((id, attachment)));
             if result.is_err() { let _ = fs::remove_file(file); }
+            if result.is_ok() {
+                let _ = app.emit("lanword-change", &peer);
+            }
             return result;
         }
         state.store.lock().unwrap().insert(&Message {
             id,
-            peer,
+            peer: peer.clone(),
             outgoing: true,
             text: String::new(),
             time: now(),
@@ -817,6 +837,8 @@ pub async fn offer_file(
             reply: None,
             author: None,
         })?;
+        state.wake(&peer);
+        let _ = app.emit("lanword-change", &peer);
         Ok(())
     })
     .await
@@ -824,6 +846,7 @@ pub async fn offer_file(
 
 #[tauri::command]
 pub fn decide_file(
+    app: AppHandle,
     state: AppState<'_>,
     peer: String,
     id: Uuid,
@@ -839,7 +862,10 @@ pub fn decide_file(
             .lock()
             .unwrap()
             .decide(&peer, outgoing, id, &decision),
-    )
+    )?;
+    state.wake(&peer);
+    state.transfer_changed(&app, &peer, id, outgoing);
+    Ok(())
 }
 
 fn attachment(

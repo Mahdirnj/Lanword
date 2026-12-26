@@ -7,6 +7,7 @@ mod model;
 mod network;
 mod rooms;
 mod storage;
+mod usage;
 mod transport;
 
 use local_test::LocalTest;
@@ -70,6 +71,10 @@ pub fn run() {
                 }
             };
             app.manage(state.clone());
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                network::watch_power(&window);
+            }
             if let Err(error) = network::start(app.handle().clone(), state.clone()) {
                 *state.network_error.lock().unwrap() = Some(error.to_string());
             }
@@ -204,6 +209,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            network::health::network_health,
+            usage::storage_usage,
             commands::snapshot,
             commands::open_settings,
             commands::check_update,

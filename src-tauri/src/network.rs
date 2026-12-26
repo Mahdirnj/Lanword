@@ -24,7 +24,12 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
+pub mod health;
+mod workers;
 use crate::alerts::{self, Sound};
+#[cfg(windows)]
+pub use health::watch_power;
+use tokio::sync::Notify;
 const VERSION: &str = "Lanword/1";
 const EXPIRY: Duration = Duration::from_secs(8);
 
@@ -48,6 +53,8 @@ pub struct Peer {
     pub shared_chats: bool,
     pub managed_rooms: bool,
     seen: Instant,
+    retrying: Arc<AtomicBool>,
+    wake: Arc<Notify>,
     pending_typing: Option<(Instant, bool)>,
 }
 
@@ -55,6 +62,7 @@ pub struct Peer {
 pub fn set_typing(state: tauri::State<'_, Arc<Lanword>>, peer: String, typing: bool) {
     if let Some(target) = state.peers.lock().unwrap().get_mut(&peer) {
         target.pending_typing = Some((Instant::now(), typing));
+        target.wake.notify_one();
     }
 }
 
@@ -69,6 +77,10 @@ pub struct Lanword {
     pub stopping: AtomicBool,
     pub id: String,
     pub username: String,
+    outbound: tokio::sync::Semaphore,
+    downloads: Notify,
+    last_recovery: Mutex<Option<i64>>,
+    profile_version: AtomicUsize,
     private: Vec<u8>,
 }
 
@@ -101,6 +113,10 @@ impl Lanword {
             stopping: AtomicBool::new(false),
             id: hex::encode(&identity[32..]),
             username: std::env::var("USERNAME").unwrap_or_default(),
+            outbound: tokio::sync::Semaphore::new(12),
+            downloads: Notify::new(),
+            last_recovery: Mutex::new(None),
+            profile_version: AtomicUsize::new(1),
             private: identity[..32].to_vec(),
         })
     }
@@ -139,8 +155,43 @@ impl Lanword {
             .collect()
     }
 
+    pub fn transfer_changed(&self, app: &AppHandle, peer: &str, id: uuid::Uuid, outgoing: bool) {
+        let room = self
+            .store
+            .lock()
+            .unwrap()
+            .connection
+            .query_row(
+                "SELECT room FROM messages WHERE peer=?1 AND id=?2 AND outgoing=?3",
+                params![peer, id, outgoing],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten();
+        let _ = app.emit("lanword-change", room.as_deref().unwrap_or(peer));
+    }
+
+    pub fn wake(&self, id: &str) {
+        if let Some(peer) = self.peers.lock().unwrap().get(id) {
+            peer.wake.notify_one();
+        }
+    }
+
+    pub fn wake_all(&self) {
+        for peer in self.peers.lock().unwrap().values() {
+            peer.wake.notify_one();
+        }
+    }
+
+    pub fn profile_changed(&self) {
+        self.profile_version.fetch_add(1, Ordering::Relaxed);
+        self.wake_all();
+    }
+
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+        self.wake_all();
+        self.downloads.notify_one();
     }
 }
 
@@ -170,18 +221,38 @@ fn on_link(ip: IpAddr, interfaces: &[Ifv4Addr]) -> bool {
         })
 }
 
-fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
+fn discover(app: AppHandle, state: &Arc<Lanword>, socket: UdpSocket, port: u16) -> Result<()> {
     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
     let mut buffer = [0; 4096];
     let mut last = Instant::now() - Duration::from_secs(10);
     let mut previous = Vec::new();
+    let mut profile = state.profile(false)?;
+    let mut version = 0;
+    let mut known = HashMap::new();
+    let mut started = Instant::now();
+    let mut tick = now();
+    let mut changed = false;
     let mut links = if state.local_test.is_none() {
         interfaces()
     } else {
         Vec::new()
     };
     loop {
-        let (contact, settings) = state.profile(false)?;
+        let time = now();
+        if health::RESUMED.swap(false, Ordering::Relaxed) || time.saturating_sub(tick) > 5000 {
+            state.recover();
+            previous.clear();
+            known.clear();
+            started = Instant::now();
+            changed = true;
+        }
+        tick = time;
+        let current = state.profile_version.load(Ordering::Relaxed);
+        if current != version || last.elapsed() >= Duration::from_secs(2) {
+            profile = state.profile(false)?;
+            version = current;
+        }
+        let (contact, settings) = &profile;
         let running = !state.stopping.load(Ordering::Relaxed);
         let presence = if !running {
             Presence::Offline
@@ -191,7 +262,7 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
         let visible = !contact.name.is_empty();
         let beacon = Beacon {
             protocol: VERSION.into(),
-            contact,
+            contact: contact.clone(),
             presence,
             port,
             running: Some(running),
@@ -218,12 +289,30 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
             previous = frame;
             last = Instant::now();
             state.peers.lock().unwrap().retain(|_, peer| {
-                peer.seen.elapsed() < EXPIRY
+                let keep = peer.seen.elapsed() < EXPIRY
                     && state.local_test.map_or_else(
                         || on_link(peer.address.ip(), &links),
                         |test| peer.address == test.peer().tcp(),
-                    )
+                    );
+                if !keep {
+                    peer.wake.notify_one();
+                    changed = true;
+                }
+                keep
             });
+            let mut typing = state.typing.lock().unwrap();
+            let count = typing.len();
+            typing.retain(|_, at| at.elapsed() < Duration::from_secs(5));
+            changed |= typing.len() != count;
+        }
+        if changed {
+            let peers = state.reachable_peers();
+            if started.elapsed() > Duration::from_secs(4) {
+                alerts::presence_changes(&app, state, &known, &peers);
+            }
+            known = peers;
+            let _ = app.emit("lanword-change", "directory");
+            changed = false;
         }
         if state.stopping.load(Ordering::Relaxed) {
             return Ok(());
@@ -260,18 +349,50 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
                 .get(&beacon.contact.id)
                 .is_some_and(|peer| peer.address.ip() == sender.ip())
             {
-                peers.remove(&beacon.contact.id);
+                if let Some(old) = peers.remove(&beacon.contact.id) {
+                    old.wake.notify_one();
+                    changed = true;
+                }
             }
         } else {
             let mut contact = beacon.contact;
             contact.photo = None;
-            let pending_typing = peers.get(&contact.id).and_then(|peer| peer.pending_typing);
+            let address = SocketAddr::new(sender.ip(), beacon.port);
+            let old = peers.get(&contact.id);
+            changed = old.is_none_or(|p| {
+                p.presence != beacon.presence
+                    || p.address != address
+                    || p.contact.name != contact.name
+                    || p.contact.avatar != contact.avatar
+                    || p.shared_chats != (beacon.running == Some(true))
+                    || p.managed_rooms != beacon.managed_rooms
+            });
+            let retrying = old.map(|p| p.retrying.clone()).unwrap_or_default();
+            let pending_typing = old.and_then(|p| p.pending_typing);
+            let wake = if let Some(p) = old {
+                if p.address != address {
+                    p.wake.notify_one();
+                }
+                p.wake.clone()
+            } else {
+                let wake = Arc::new(Notify::new());
+                tauri::async_runtime::spawn(workers::sender(
+                    app.clone(),
+                    state.clone(),
+                    contact.id.clone(),
+                    wake.clone(),
+                ));
+                state.downloads.notify_one();
+                wake
+            };
             peers.insert(
                 contact.id.clone(),
                 Peer {
                     contact,
                     presence: beacon.presence,
-                    address: SocketAddr::new(sender.ip(), beacon.port),
+                    address,
+                    wake,
+                    retrying,
                     shared_chats: beacon.running == Some(true),
                     managed_rooms: beacon.managed_rooms,
                     seen: Instant::now(),
@@ -405,6 +526,9 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
             Packet::Profile => channel.send(&Packet::Contact(state.profile(true)?.0))?,
             Packet::Contact(contact) if contact.id == peer && valid_contact(&contact) => {
                 state.store.lock().unwrap().contact(&contact)?;
+                if let Some(app) = app {
+                    let _ = app.emit("lanword-change", "directory");
+                }
                 channel.send(&Packet::Ack)?;
             }
             Packet::Typing(typing) => {
@@ -418,7 +542,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     }
                 };
                 if let Some(app) = app.filter(|_| changed) {
-                    let _ = app.emit("lanword-change", ());
+                    let _ = app.emit("lanword-change", "directory");
                 }
                 channel.send(&Packet::Ack)?;
             }
@@ -470,6 +594,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     {
                         // A missing destination leaves the offer available for manual acceptance.
                         let _ = store.decide(&peer, false, id, "accepted");
+                        state.wake(&peer);
                     }
                     inserted
                 };
@@ -478,7 +603,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                 }
                 channel.send(&Packet::Ack)?;
                 if let Some(app) = app.filter(|_| inserted) {
-                    let _ = app.emit("lanword-change", ());
+                    let _ = app.emit("lanword-change", &peer);
                     let _ = notify(
                         app,
                         state,
@@ -508,6 +633,9 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
             }
             Packet::RoomLeave { room, joined } => {
                 let updated = rooms::accept_leave(state, &room, &peer, joined)?;
+                if updated {
+                    state.wake_all();
+                }
                 if let Some(app) = app.filter(|_| updated) {
                     let _ = app.emit("lanword-change", ());
                 }
@@ -532,7 +660,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     file.as_ref(),
                 )?;
                 if let Some(app) = app.filter(|_| matches!(received, rooms::Received::Inserted)) {
-                    let _ = app.emit("lanword-change", ());
+                    let _ = app.emit("lanword-change", &room);
                     let _ = notify(app, state, &room, Some(&author), file.is_some(), &text);
                 }
                 channel.send(&match received {
@@ -542,10 +670,13 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                 })?;
             }
             Packet::Read(id) => {
-                state.store.lock().unwrap().connection.execute(
+                let changed = state.store.lock().unwrap().connection.execute(
                     "UPDATE messages SET delivery='read' WHERE peer=?1 AND id=?2 AND outgoing=1",
                     params![peer, id],
                 )?;
+                if let Some(app) = app.filter(|_| changed > 0) {
+                    let _ = app.emit("lanword-change", &peer);
+                }
                 channel.send(&Packet::Ack)?;
             }
             Packet::Decision {
@@ -563,19 +694,30 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     &format!("UPDATE messages SET transfer=?1 WHERE peer=?2 AND id=?3 AND outgoing=?4 AND {prior}"),
                     params![status, peer, id, outgoing],
                 )?;
+                if let Some(app) = app.filter(|_| changed > 0) {
+                    state.transfer_changed(app, &peer, id, outgoing);
+                }
                 if changed == 1 && status == "complete" {
                     alerts::completed(state, &peer);
                 }
                 channel.send(&Packet::Ack)?;
             }
-            Packet::Download { id, offset } => return serve_file(state, &mut channel, id, offset),
+            Packet::Download { id, offset } => {
+                return serve_file(app, state, &mut channel, id, offset);
+            }
             _ => return Err("unexpected packet".into()),
         }
     }
     Ok(())
 }
 
-fn serve_file(state: &Lanword, channel: &mut Channel, id: uuid::Uuid, offset: u64) -> Result<()> {
+fn serve_file(
+    app: Option<&AppHandle>,
+    state: &Lanword,
+    channel: &mut Channel,
+    id: uuid::Uuid,
+    offset: u64,
+) -> Result<()> {
     let peer = channel.peer.clone();
     let (path, size) = {
         let store = state.store.lock().unwrap();
@@ -615,13 +757,17 @@ fn serve_file(state: &Lanword, channel: &mut Channel, id: uuid::Uuid, offset: u6
             )? == 0 || state.stopping.load(Ordering::Relaxed) {
                 return Err("transfer cancelled".into());
             }
+            drop(store);
+            if let Some(app) = app {
+                let _ = app.emit("lanword-change", &peer);
+            }
             progress = Instant::now();
         }
     }
     Ok(())
 }
 
-fn download(state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
+fn download(app: &AppHandle, state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
     let size = message.file.as_ref().ok_or("file missing")?.size;
     let (partial, completed) = {
         let store = state.store.lock().unwrap();
@@ -670,6 +816,7 @@ fn download(state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
                 )? == 0 || !state.available() {
                     return Err("transfer paused".into());
                 }
+                state.transfer_changed(app, &message.peer, message.id, false);
                 progress = Instant::now();
             }
         }
@@ -683,7 +830,13 @@ fn download(state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
         .finish_download(&message, &partial)
 }
 
-fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
+fn exchange(
+    app: &AppHandle,
+    state: &Lanword,
+    peer: &Peer,
+    refresh: bool,
+    cached: &mut Option<Channel>,
+) -> Result<()> {
     let id = &peer.contact.id;
     let (pending, controls) = {
         let store = state.store.lock().unwrap();
@@ -700,7 +853,12 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
     if pending.is_empty() && controls.is_empty() && !refresh && typing.is_none() {
         return Ok(());
     }
-    let mut channel = connect(state, peer)?;
+    let active = !pending.is_empty() || !controls.is_empty() || typing.is_some();
+    let another = pending.len() == 20 || controls.len() == 30;
+    let mut channel = match cached.take() {
+        Some(c) => c,
+        None => connect(state, peer)?,
+    };
     let public = controls
         .iter()
         .take_while(|(_, packet)| {
@@ -712,13 +870,14 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
     for (seq, packet) in &controls[..public] {
         send_control(state, &mut channel, *seq, packet)?;
     }
-    if refresh || !pending.is_empty() {
+    if refresh {
         channel.send(&Packet::Contact(state.profile(true)?.0))?;
         channel.ack()?;
         channel.send(&Packet::Profile)?;
         if let Packet::Contact(contact) = channel.packet()? {
             if contact.id == *id && valid_contact(&contact) {
                 state.store.lock().unwrap().contact(&contact)?;
+                let _ = app.emit("lanword-change", "directory");
             }
         }
     }
@@ -734,6 +893,7 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
             "UPDATE messages SET delivery='delivered' WHERE peer=?1 AND id=?2 AND outgoing=1 AND delivery='queued'",
             params![id, message.id],
         )?;
+        let _ = app.emit("lanword-change", id);
     }
     for (seq, packet) in &controls[public..] {
         send_control(state, &mut channel, *seq, packet)?;
@@ -743,6 +903,12 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
     {
         channel.send(&Packet::Typing(active))?;
         channel.ack()?;
+    }
+    if another {
+        peer.wake.notify_one();
+    }
+    if active {
+        *cached = Some(channel);
     }
     Ok(())
 }
@@ -770,10 +936,15 @@ fn send_control(state: &Lanword, channel: &mut Channel, seq: i64, packet: &Packe
             if removed != 0 {
                 Store::queue(&transaction, &channel.peer, packet)?;
             }
+            transaction.commit()?;
+            return Err("waiting for room invitation".into());
         }
         _ => return Err("invalid acknowledgment".into()),
     }
     transaction.commit()?;
+    if matches!(packet, Packet::Decision { status,.. } if status=="accepted") {
+        state.downloads.notify_one();
+    }
     Ok(())
 }
 
@@ -789,97 +960,15 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let discovery = state.clone();
+    let events = app.clone();
     thread::spawn(move || {
-        if let Err(error) = discover(&discovery, socket, port) {
+        if let Err(error) = discover(events.clone(), &discovery, socket, port) {
             *discovery.network_error.lock().unwrap() = Some(error.to_string());
+            let _ = events.emit("lanword-change", ());
         }
     });
-    let status_app = app.clone();
-    let incoming = state.clone();
-    thread::spawn(move || {
-        let open = Arc::new(AtomicUsize::new(0));
-        while !incoming.stopping.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, address))
-                    if open.load(Ordering::Relaxed) < 24
-                        && incoming.available()
-                        && incoming.local_test.map_or_else(
-                            || on_link(address.ip(), &interfaces()),
-                            |_| address.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST),
-                        ) =>
-                {
-                    open.fetch_add(1, Ordering::Relaxed);
-                    let (incoming, app, open) = (incoming.clone(), app.clone(), open.clone());
-                    thread::spawn(move || {
-                        let result = handle(Some(&app), &incoming, stream);
-                        if let Err(error) = result {
-                            if incoming.local_test.is_some() {
-                                eprintln!("Lanword local receiver: {error}");
-                            }
-                        }
-                        open.fetch_sub(1, Ordering::Relaxed);
-                    });
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(90))
-                }
-                Err(error) => {
-                    *incoming.network_error.lock().unwrap() = Some(error.to_string());
-                    return;
-                }
-            }
-        }
-    });
-    let sender = state.clone();
-    thread::spawn(move || {
-        let mut previous = HashMap::new();
-        let started = Instant::now();
-        let mut profiles = HashMap::<String, Instant>::new();
-        while !sender.stopping.load(Ordering::Relaxed) {
-            if sender.available() {
-                let peers = sender.reachable_peers();
-                if started.elapsed() > Duration::from_secs(4) {
-                    alerts::presence_changes(&status_app, &sender, &previous, &peers);
-                }
-                previous = peers.clone();
-                profiles.retain(|id, _| peers.contains_key(id));
-                for (id, peer) in peers {
-                    let refresh = profiles
-                        .get(&id)
-                        .is_none_or(|time| time.elapsed() >= Duration::from_secs(20));
-                    match exchange(&sender, &peer, refresh) {
-                        Ok(()) if refresh => {
-                            profiles.insert(id, Instant::now());
-                        }
-                        Err(error) if sender.local_test.is_some() => {
-                            eprintln!("Lanword local sender: {error}")
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            thread::sleep(Duration::from_millis(700));
-        }
-    });
-    thread::spawn(move || {
-        while !state.stopping.load(Ordering::Relaxed) {
-            if state.available() {
-                let downloads = state.store.lock().unwrap().downloads();
-                if let Ok(downloads) = downloads {
-                    for message in downloads {
-                        let peer = state.peers.lock().unwrap().get(&message.peer).cloned();
-                        if let Some(peer) = peer {
-                            if download(&state, &peer, message).is_ok() {
-                                alerts::completed(&state, &peer.contact.id);
-                            }
-                        }
-                    }
-                }
-            }
-            thread::sleep(Duration::from_secs(1));
-        }
-    });
+    tauri::async_runtime::spawn(workers::listen(app.clone(), state.clone(), listener));
+    tauri::async_runtime::spawn(workers::downloads(app, state));
     Ok(())
 }
 
@@ -1092,6 +1181,63 @@ mod tests {
         assert!(store.downloads().unwrap().is_empty());
         store.connection.execute("DELETE FROM outbox", []).unwrap();
         assert_eq!(store.downloads().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn lost_ack_and_restart_keep_one_copy_and_a_durable_queue() {
+        let a = Scratch::new();
+        let b = Scratch::new();
+        let sender = node(&a, "A");
+        let receiver = node(&b, "B");
+        let id = Uuid::new_v4();
+        let packet = Packet::Message {
+            id,
+            text: "once".into(),
+            file: None,
+            reply: None,
+        };
+        sender
+            .store
+            .lock()
+            .unwrap()
+            .insert(&Message {
+                id,
+                peer: receiver.id.clone(),
+                outgoing: true,
+                text: "once".into(),
+                time: now(),
+                delivery: "queued".into(),
+                file: None,
+                transfer: None,
+                progress: 0,
+                reply: None,
+                author: None,
+            })
+            .unwrap();
+        let mut channel = local_channel(&sender, &receiver, None).unwrap();
+        channel.send(&packet).unwrap();
+        // Simulate failure after the remote commit but before the sender records delivery.
+        channel.ack().unwrap();
+        drop(channel);
+        drop(sender);
+        let sender = node(&a, "A");
+        assert_eq!(
+            sender.store.lock().unwrap().pending(&receiver.id).unwrap()[0].id,
+            id
+        );
+        let mut channel = local_channel(&sender, &receiver, None).unwrap();
+        channel.send(&packet).unwrap();
+        channel.ack().unwrap();
+        assert_eq!(
+            receiver
+                .store
+                .lock()
+                .unwrap()
+                .timeline(&sender.id, 60)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

@@ -338,6 +338,8 @@ pub fn send(
         Store::queue(&transaction, peer, &packet)?;
     }
     transaction.commit()?;
+    drop(store);
+    for id in &recipients { state.wake(id); }
     Ok(())
 }
 

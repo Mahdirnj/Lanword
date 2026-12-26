@@ -127,9 +127,9 @@ impl Store {
         Ok(())
     }
 
-    pub fn contacts(&self) -> Result<Vec<Contact>> {
-        let mut statement = self.connection.prepare("SELECT profile FROM contacts")?;
-        let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
+    pub fn contacts(&self, only: Option<&str>) -> Result<Vec<Contact>> {
+        let mut statement = self.connection.prepare("SELECT profile FROM contacts WHERE ?1 IS NULL OR id=?1")?;
+        let rows = statement.query_map([only], |r| r.get::<_, String>(0))?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 

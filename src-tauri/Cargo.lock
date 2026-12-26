@@ -2132,6 +2132,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
+ "tokio",
  "uuid",
  "windows-sys 0.61.2",
 ]

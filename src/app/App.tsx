@@ -22,6 +22,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [peer, setPeer] = useState(initialPeer);
   const [tabs, setTabs] = useState(initialPeer ? [initialPeer] : []);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadedPeer, setLoadedPeer] = useState<string | null>(null);
   const [chatOpenCount, setChatOpenCount] = useState(0);
@@ -48,20 +50,32 @@ export default function App() {
   const unavailableRoom = Boolean(peer?.startsWith("room-") && loadedPeer === peer && !conversation);
   const visibleTabs = tabs.filter(id => !id.startsWith("room-") || snapshot?.conversations.some(item => item.contact.id === id));
 
-  const refresh = useCallback(async () => {
+  const timelineRequest = useRef(0);
+  const refresh = useCallback(async (changed?: string) => {
     const current = position.current;
+    // Overlapping updates need a complete snapshot so a later result includes both changes.
+    const only = changed && changed !== "directory" && applied.current > 0 && applied.current === request.current
+      ? changed : null;
     const id = ++request.current;
     const epoch = generation.current;
     try {
+      const load = current.peer && (!changed || changed === current.peer);
+      if (load) timelineRequest.current = id;
       const [data, timeline] = await Promise.all([
-        invoke<Snapshot>("snapshot"),
-        current.peer ? invoke<Message[]>("timeline", current) : Promise.resolve([]),
+        invoke<Snapshot>("snapshot", { only }),
+        load ? invoke<Message[]>("timeline", current) : Promise.resolve(null),
       ]);
-      if (epoch !== generation.current || id <= applied.current) return;
-      applied.current = id;
-      setSnapshot(data);
-      if (settingsWindow) setPreferences(current => current ?? data.settings);
-      if (current.peer === position.current.peer && current.limit === position.current.limit) {
+      if (epoch !== generation.current) return;
+      if (id > applied.current) {
+        applied.current = id;
+        setSnapshot(previous => {
+          if (!previous || !only) return data;
+          const conversations = previous.conversations.filter(item => item.contact.id !== only);
+          return { ...data, conversations: conversations.concat(data.conversations) };
+        });
+        if (settingsWindow) setPreferences(current => current ?? data.settings);
+      }
+      if (timeline && timelineRequest.current === id && current.peer === position.current.peer && current.limit === position.current.limit) {
         setMessages(timeline);
         setLoadedPeer(current.peer);
       }
@@ -74,7 +88,9 @@ export default function App() {
     setError("");
     try {
       const result = await invoke(command, args);
-      await refresh();
+      if (!["send_message", "send_shared", "offer_file", "decide_file", "preference"].includes(command)) {
+        await refresh();
+      }
       return result !== false;
     } catch (reason) {
       setError(String(reason));
@@ -133,17 +149,20 @@ export default function App() {
     let release: (() => void) | undefined;
     generation.current += 1;
     void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 1150);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
-    void listen("lanword-change", onFocus).then(unlisten => {
-      if (active) release = unlisten; else unlisten();
+    void listen<string | null>("lanword-change", ({ payload }) => {
+      if (!active || document.hidden) return;
+      if (chatWindow && payload && payload !== "directory" && payload !== position.current.peer && !tabsRef.current.includes(payload)) return;
+      void refresh(payload ?? undefined);
+    }).then(unlisten => {
+      if (active) { release = unlisten; void refresh(); } else unlisten();
     }).catch(() => undefined);
     return () => {
       active = false;
       generation.current += 1;
-      clearInterval(timer); release?.();
+      release?.();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
@@ -162,7 +181,7 @@ export default function App() {
   }, [select]);
 
   useEffect(() => {
-    void invoke("active_chat", { peer }).then(refresh).catch(reason => setError(String(reason)));
+    void invoke("active_chat", { peer }).then(() => refresh()).catch(reason => setError(String(reason)));
   }, [peer, limit, refresh]);
 
   useEffect(() => {

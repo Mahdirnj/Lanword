@@ -8,9 +8,9 @@
 .chat-tab > button:first-child { padding: 8px 11px; font-size: 13px; max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-tab .rt-IconButton { width: 25px; height: 25px; }
 .chat-tab .rt-IconButton svg { width: 13px; height: 13px; }
-.message-list { flex: 1; min-height: 0; display: flex; flex-direction: column-reverse; overflow-y: auto; overflow-anchor: none; padding: 15px 18px; }
-.message-content { flex: none; min-height: 100%; display: flex; flex-direction: column; gap: 7px; }
-.message-entry { flex: none; min-width: 0; }
+.message-list { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding-inline: 18px; }
+.message-content { position: relative; min-height: 100%; display: flex; flex-direction: column; }
+.message-entry { position: absolute; inset: 0 0 auto; display: flow-root; }
 .day-label { color: var(--muted); text-align: center; margin: 4px 0 15px; font-size: 12px; font-weight: 500; }
 .message-row { display: flex; align-items: center; gap: 5px; }
 .message-row[data-outgoing="true"] { flex-direction: row-reverse; }
@@ -39,7 +39,7 @@
 .reply-button svg { width: 14px; height: 14px; }
 .reply-button:hover, .reply-button:focus-visible { background: var(--subtle); color: var(--ink); }
 .message-row:hover > .reply-button, .reply-button:focus-visible { opacity: 1; }
-.load-older { align-self: center; flex: none; }
+.load-older { align-self: center; flex: none; margin-block-start: 12px; }
 .bubble[data-file="true"] { max-width: min(320px, 92%); padding: 8px 9px 5px; border: 1px solid var(--line); }
 .message-row[data-outgoing="true"] .bubble[data-file="true"] {
   color: var(--ink); background: var(--bubble); --caption: var(--muted);

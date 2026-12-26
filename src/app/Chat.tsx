@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertDialog, Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
@@ -118,11 +119,26 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     emojiCaret.current = null;
   }, [draft]);
 
+  const virtual = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => list.current,
+    getItemKey: index => messages[index].id + String(messages[index].outgoing),
+    estimateSize: index => messages[index].file ? 110 : 66,
+    anchorTo: "end",
+    followOnAppend: true,
+    overscan: 6,
+    paddingStart: canLoad ? 52 : 15,
+    paddingEnd: 15,
+    gap: 7,
+  });
+  const rows = virtual.getVirtualItems();
+  const firstRow = rows[0]?.index;
+  const lastRow = rows[rows.length - 1]?.index;
+
   useLayoutEffect(() => {
-    // The scroll container starts at the newest edge, even if an image loads later.
-    list.current?.scrollTo({ top: 0, behavior: "instant" });
+    if (latestKey) virtual.scrollToEnd();
     setShowJump(false);
-  }, [latestKey, openCount]);
+  }, [latestKey, openCount, virtual]);
 
   useEffect(() => {
     let disposed = false;
@@ -167,7 +183,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       root.removeEventListener("scroll", check);
       window.removeEventListener("focus", check);
     };
-  }, [messages, peer, submitted]);
+  }, [messages, peer, submitted, firstRow, lastRow]);
 
   const lastTyping = useRef(0);
   const idleTimer = useRef<number | undefined>(undefined);
@@ -264,18 +280,21 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       </DropdownMenu.Root>}
     </header>
     <div ref={list} className="message-list" role="log" aria-label={t.chats} aria-live="off"
-      onScroll={event => setShowJump(event.currentTarget.scrollTop < -80)}>
-      <div className="message-content">
+      onScroll={() => setShowJump(!virtual.isAtEnd(80))}>
+      <div className="message-content" style={{ height: virtual.getTotalSize() }}>
       {!messages.length && <Empty type="chat" title={shared ? title : t.newChat}>
         {isPublic ? t.publicHint : shared ? t.roomEmpty : t.newChatBody}
       </Empty>}
       {canLoad && <Button className="load-older" size="1" variant="soft" onClick={onLoad}>{t.loadOlder}</Button>}
-      {messages.map((message, index) => {
+      {rows.map(row => {
+        const index = row.index;
+        const message = messages[index];
         const label = date.format(message.time);
         const prior = messages[index - 1];
         const newDay = !prior || date.format(prior.time) !== label;
         const quote = message.reply ? messages.find(item => item.id === message.reply) : undefined;
-        return <div key={`${message.outgoing}-${message.id}`} className="message-entry" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
+        return <div key={String(row.key)} ref={virtual.measureElement} data-index={index}
+          style={{ transform: `translateY(${row.start}px)` }} className="message-entry" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
           {newDay && <div className="day-label">{date.format(Date.now()) === label ? t.today : label}</div>}
           <div className="message-row" data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
@@ -303,9 +322,8 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       </div>
     </div>
     {showJump && <div className="jump">
-      <ToolButton label={t.jump} onClick={() => list.current?.scrollTo({
-        top: 0,
-        behavior: settings.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      <ToolButton label={t.jump} onClick={() => virtual.scrollToEnd({
+        behavior: virtual.getDistanceFromEnd() > (list.current?.clientHeight ?? 0) || settings.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       })}><ArrowDownIcon /></ToolButton>
     </div>}
     <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }}>
