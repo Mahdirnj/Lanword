@@ -1,4 +1,4 @@
-use crate::{files, model::*};
+use crate::{files, model::*, rooms};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     fs,
@@ -43,6 +43,7 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         transfer: row.get(7)?,
         progress: row.get(8)?,
         reply: row.get(9)?,
+        author: None,
     })
 }
 
@@ -74,6 +75,18 @@ impl Store {
                 peer TEXT NOT NULL, id BLOB NOT NULL, directory TEXT NOT NULL, name TEXT,
                 PRIMARY KEY(peer, id)
             );
+            CREATE TABLE IF NOT EXISTS rooms (
+                id TEXT PRIMARY KEY, detail TEXT NOT NULL, created INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS room_departures (
+                room TEXT PRIMARY KEY, joined INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS shared_messages (
+                room TEXT NOT NULL, id BLOB NOT NULL, outgoing INTEGER NOT NULL,
+                author TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, read INTEGER NOT NULL,
+                PRIMARY KEY(room, id)
+            );
+            CREATE INDEX IF NOT EXISTS shared_timeline ON shared_messages(room, time);
         ")?;
         let default_download_directory = root.join("Downloads");
         Ok(Self {
@@ -117,12 +130,16 @@ impl Store {
     }
 
     pub fn insert(&self, message: &Message) -> Result<bool> {
+        Self::insert_message(&self.connection, message)
+    }
+
+    pub fn insert_message(connection: &Connection, message: &Message) -> Result<bool> {
         let file = message
             .file
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        let changed = self.connection.execute(
+        let changed = connection.execute(
             "INSERT OR IGNORE INTO messages(id,peer,outgoing,text,time,delivery,file,transfer,reply)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![message.id, message.peer, message.outgoing, message.text, message.time,
@@ -145,6 +162,9 @@ impl Store {
     }
 
     pub fn timeline(&self, peer: &str, limit: u32) -> Result<Vec<Message>> {
+        if rooms::is_shared(peer) {
+            return rooms::timeline(&self.connection, peer, limit);
+        }
         let mut statement = self.connection.prepare(&format!(
             "SELECT {MESSAGE_FIELDS} FROM messages WHERE peer=?1 ORDER BY time DESC,rowid DESC LIMIT ?2"
         ))?;
@@ -182,11 +202,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn controls(&self, peer: &str) -> Result<Vec<(i64, Packet)>> {
+    pub fn controls(&self, peer: &str, managed_rooms: bool) -> Result<Vec<(i64, Packet)>> {
         let mut statement = self
             .connection
-            .prepare("SELECT seq,packet FROM outbox WHERE peer=?1 ORDER BY seq LIMIT 30")?;
-        let rows = statement.query_map([peer], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+            .prepare("SELECT seq,packet FROM outbox WHERE peer=?1
+                AND (?2 OR (json_type(packet,'$.RoomUpdate') IS NULL AND json_type(packet,'$.RoomLeave') IS NULL))
+                ORDER BY CASE WHEN json_extract(packet,'$.Shared.room')='public' THEN 0 ELSE 1 END, seq LIMIT 30")?;
+        let rows = statement.query_map(params![peer, managed_rooms], |r| {
+            Ok((r.get(0)?, r.get::<_, String>(1)?))
+        })?;
         rows.map(|row| {
             let (seq, packet) = row?;
             Ok((seq, serde_json::from_str(&packet)?))
@@ -197,6 +221,13 @@ impl Store {
     pub fn mark_read(&mut self, peer: &str, ids: &[Uuid]) -> Result<()> {
         let transaction = self.connection.transaction()?;
         for id in ids {
+            if rooms::is_shared(peer) {
+                transaction.execute(
+                    "UPDATE shared_messages SET read=1 WHERE room=?1 AND id=?2 AND outgoing=0",
+                    params![peer, id],
+                )?;
+                continue;
+            }
             if transaction.execute(
                 "UPDATE messages SET delivery='read' WHERE peer=?1 AND id=?2 AND outgoing=0 AND delivery='delivered'",
                 params![peer, id],

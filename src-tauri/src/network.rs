@@ -2,6 +2,7 @@ use crate::{
     files,
     local_test::LocalTest,
     model::*,
+    rooms,
     storage::Store,
     transport::{self, Channel},
 };
@@ -34,6 +35,10 @@ struct Beacon {
     contact: Contact,
     presence: Presence,
     port: u16,
+    #[serde(default)]
+    running: Option<bool>,
+    #[serde(default)]
+    managed_rooms: bool,
 }
 
 #[derive(Clone)]
@@ -41,6 +46,8 @@ pub struct Peer {
     pub contact: Contact,
     pub presence: Presence,
     pub address: SocketAddr,
+    pub shared_chats: bool,
+    pub managed_rooms: bool,
     seen: Instant,
 }
 
@@ -96,9 +103,19 @@ impl Lanword {
 
     fn available(&self) -> bool {
         !self.stopping.load(Ordering::Relaxed)
-            && self.profile(false).is_ok_and(|(contact, settings)| {
-                !contact.name.is_empty() && settings.presence != Presence::Offline
-            })
+            && self
+                .profile(false)
+                .is_ok_and(|(contact, _)| !contact.name.is_empty())
+    }
+
+    pub fn reachable_peers(&self) -> HashMap<String, Peer> {
+        self.peers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, peer)| peer.seen.elapsed() < EXPIRY)
+            .map(|(id, peer)| (id.clone(), peer.clone()))
+            .collect()
     }
 
     pub fn stop(&self) {
@@ -144,7 +161,8 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
     };
     loop {
         let (contact, settings) = state.profile(false)?;
-        let presence = if state.stopping.load(Ordering::Relaxed) {
+        let running = !state.stopping.load(Ordering::Relaxed);
+        let presence = if !running {
             Presence::Offline
         } else {
             settings.presence
@@ -155,6 +173,8 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
             contact,
             presence,
             port,
+            running: Some(running),
+            managed_rooms: true,
         };
         let frame = serde_json::to_vec(&beacon)?;
         if last.elapsed() >= Duration::from_secs(2) || frame != previous {
@@ -211,7 +231,10 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
             continue;
         }
         let mut peers = state.peers.lock().unwrap();
-        if beacon.presence == Presence::Offline {
+        if !beacon
+            .running
+            .unwrap_or(beacon.presence != Presence::Offline)
+        {
             if peers
                 .get(&beacon.contact.id)
                 .is_some_and(|peer| peer.address.ip() == sender.ip())
@@ -227,6 +250,8 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
                     contact,
                     presence: beacon.presence,
                     address: SocketAddr::new(sender.ip(), beacon.port),
+                    shared_chats: beacon.running == Some(true),
+                    managed_rooms: beacon.managed_rooms,
                     seen: Instant::now(),
                 },
             );
@@ -349,6 +374,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     file,
                     progress: 0,
                     reply,
+                    author: None,
                 };
                 let inserted = {
                     let store = state.store.lock().unwrap();
@@ -365,6 +391,50 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     let _ = app.emit("lanword-change", ());
                     let _ = notify(app, state, &peer, message.file.is_some(), &message.text);
                 }
+            }
+            Packet::RoomInvite(room) => {
+                if room.revision != 0 || !room.visible(&state.id, None) {
+                    return Err("invalid room invitation".into());
+                }
+                let inserted = rooms::accept_update(state, &peer, &room)?;
+                channel.send(&Packet::Ack)?;
+                if let Some(app) = app.filter(|_| inserted) {
+                    let _ = app.emit("lanword-change", ());
+                }
+            }
+            Packet::RoomUpdate(room) => {
+                let updated = rooms::accept_update(state, &peer, &room)?;
+                if let Some(app) = app.filter(|_| updated) {
+                    let _ = app.emit("lanword-change", ());
+                }
+                channel.send(&Packet::Ack)?;
+            }
+            Packet::RoomLeave { room, joined } => {
+                let updated = rooms::accept_leave(state, &room, &peer, joined)?;
+                if let Some(app) = app.filter(|_| updated) {
+                    let _ = app.emit("lanword-change", ());
+                }
+                channel.send(&Packet::Ack)?;
+            }
+            Packet::Shared {
+                room,
+                id,
+                text,
+                author,
+                revision,
+            } => {
+                let received = rooms::receive(state, &peer, &room, id, &author, &text, revision)?;
+                if let Some(app) = app.filter(|_| matches!(received, rooms::Received::Inserted)) {
+                    let _ = app.emit("lanword-change", ());
+                    if room != rooms::PUBLIC {
+                        let _ = notify(app, state, &room, false, &text);
+                    }
+                }
+                channel.send(&match received {
+                    rooms::Received::WaitingForInvite => Packet::RoomUnavailable,
+                    rooms::Received::RoomClosed => Packet::RoomClosed,
+                    _ => Packet::Ack,
+                })?;
             }
             Packet::Read(id) => {
                 state.store.lock().unwrap().connection.execute(
@@ -508,12 +578,23 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
     let id = &peer.contact.id;
     let (pending, controls) = {
         let store = state.store.lock().unwrap();
-        (store.pending(id)?, store.controls(id)?)
+        (store.pending(id)?, store.controls(id, peer.managed_rooms)?)
     };
     if pending.is_empty() && controls.is_empty() && !refresh {
         return Ok(());
     }
     let mut channel = connect(state, peer)?;
+    let public = controls
+        .iter()
+        .take_while(|(_, packet)| {
+            matches!(
+                packet, Packet::Shared { room, .. } if room == rooms::PUBLIC
+            )
+        })
+        .count();
+    for (seq, packet) in &controls[..public] {
+        send_control(state, &mut channel, *seq, packet)?;
+    }
     if refresh || !pending.is_empty() {
         channel.send(&Packet::Contact(state.profile(true)?.0))?;
         channel.ack()?;
@@ -537,16 +618,29 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
             params![id, message.id],
         )?;
     }
-    for (seq, packet) in controls {
-        channel.send(&packet)?;
-        channel.ack()?;
-        state
-            .store
-            .lock()
-            .unwrap()
-            .connection
-            .execute("DELETE FROM outbox WHERE seq=?1", [seq])?;
+    for (seq, packet) in &controls[public..] {
+        send_control(state, &mut channel, *seq, packet)?;
     }
+    Ok(())
+}
+
+fn send_control(state: &Lanword, channel: &mut Channel, seq: i64, packet: &Packet) -> Result<()> {
+    channel.send(packet)?;
+    let response = channel.packet()?;
+    let mut store = state.store.lock().unwrap();
+    let transaction = store.connection.transaction()?;
+    let removed = transaction.execute("DELETE FROM outbox WHERE seq=?1", [seq])?;
+    match response {
+        Packet::Ack => {}
+        Packet::RoomClosed if matches!(packet, Packet::Shared { .. }) => {}
+        Packet::RoomUnavailable if matches!(packet, Packet::Shared { .. }) => {
+            if removed != 0 {
+                Store::queue(&transaction, &channel.peer, packet)?;
+            }
+        }
+        _ => return Err("invalid acknowledgment".into()),
+    }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -609,7 +703,7 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
         let mut profiles = HashMap::<String, Instant>::new();
         while !sender.stopping.load(Ordering::Relaxed) {
             if sender.available() {
-                let peers = sender.peers.lock().unwrap().clone();
+                let peers = sender.reachable_peers();
                 profiles.retain(|id, _| peers.contains_key(id));
                 for (id, peer) in peers {
                     let refresh = profiles
@@ -696,6 +790,67 @@ mod tests {
     }
 
     #[test]
+    fn room_waits_for_invitation_and_accepts_only_members() {
+        let owner_path = Scratch::new();
+        let member_path = Scratch::new();
+        let other_path = Scratch::new();
+        let owner = node(&owner_path, "Owner");
+        let member = node(&member_path, "Member");
+        let other = node(&other_path, "Other");
+        let room_id = format!("room-{}-{}", owner.id, Uuid::new_v4());
+        let mut members = vec![owner.id.clone(), member.id.clone()];
+        members.sort_unstable();
+        let room = rooms::Room {
+            id: room_id.clone(),
+            name: String::new(),
+            members,
+            revision: 0,
+            closed: false,
+            joined: Default::default(),
+        };
+        let id = Uuid::new_v4();
+        let message = Packet::Shared {
+            room: room_id.clone(),
+            id,
+            text: "Room message".into(),
+            author: "Owner".into(),
+            revision: 0,
+        };
+
+        let mut channel = local_channel(&owner, &member, None).unwrap();
+        channel.send(&message).unwrap();
+        assert!(matches!(channel.packet().unwrap(), Packet::RoomUnavailable));
+        channel.send(&Packet::RoomInvite(room)).unwrap();
+        channel.ack().unwrap();
+        for _ in 0..2 {
+            channel.send(&message).unwrap();
+            channel.ack().unwrap();
+        }
+
+        let mut outside = local_channel(&other, &member, None).unwrap();
+        outside
+            .send(&Packet::Shared {
+                room: room_id.clone(),
+                id: Uuid::new_v4(),
+                text: "Other message".into(),
+                author: "Other".into(),
+                revision: 0,
+            })
+            .unwrap();
+        assert!(matches!(outside.packet().unwrap(), Packet::RoomClosed));
+        drop(channel);
+
+        let mut store = member.store.lock().unwrap();
+        let timeline = store.timeline(&room_id, 60).unwrap();
+        assert_eq!(timeline.len(), 1);
+        assert_eq!(timeline[0].author.as_deref(), Some("Owner"));
+        assert_eq!(timeline[0].delivery, "delivered");
+        store.mark_read(&room_id, &[id]).unwrap();
+        assert_eq!(store.timeline(&room_id, 60).unwrap()[0].delivery, "read");
+        assert!(store.controls(&owner.id, true).unwrap().is_empty());
+    }
+
+    #[test]
     fn encrypted_delivery_read_receipt_and_backup_survive_reopen() {
         let alice_path = Scratch::new();
         let bob_path = Scratch::new();
@@ -714,6 +869,7 @@ mod tests {
             transfer: None,
             progress: 0,
             reply: None,
+            author: None,
         };
         alice.store.lock().unwrap().insert(&message).unwrap();
         let mut channel = local_channel(&alice, &bob, None).unwrap();
@@ -735,7 +891,7 @@ mod tests {
         store.backup(&backup_path.0).unwrap();
         drop(store);
         let saved = Store::open(backup_path.0.clone()).unwrap();
-        let (seq, packet) = saved.controls(&alice.id).unwrap().pop().unwrap();
+        let (seq, packet) = saved.controls(&alice.id, true).unwrap().pop().unwrap();
         assert!(seq > 0);
         assert!(matches!(packet, Packet::Read(id) if id == message.id));
         let mut channel = local_channel(&bob, &alice, None).unwrap();
@@ -781,6 +937,7 @@ mod tests {
             transfer: Some("offered".into()),
             progress: 0,
             reply: None,
+            author: None,
         };
         store.insert(&message).unwrap();
         store
@@ -846,6 +1003,7 @@ mod tests {
                 transfer: Some("offered".into()),
                 progress: 0,
                 reply: None,
+                author: None,
             })
             .unwrap();
         drop(store);

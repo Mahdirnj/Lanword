@@ -87,6 +87,8 @@ pub struct Message {
     pub transfer: Option<String>,
     pub progress: u64,
     pub reply: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,7 +111,31 @@ pub enum Packet {
     },
     Profile,
     Contact(Contact),
+    RoomInvite(crate::rooms::Room),
+    RoomUpdate(crate::rooms::Room),
+    RoomLeave {
+        room: String,
+        joined: u32,
+    },
+    Shared {
+        room: String,
+        id: Uuid,
+        text: String,
+        author: String,
+        #[serde(default)]
+        revision: u32,
+    },
+    RoomUnavailable,
+    RoomClosed,
     Ack,
+}
+
+pub fn text_message(text: &str) -> Result<&str> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > TEXT_LIMIT || serde_json::to_vec(text)?.len() > 60_000 {
+        return Err("invalid message length".into());
+    }
+    Ok(text)
 }
 
 pub fn now() -> i64 {

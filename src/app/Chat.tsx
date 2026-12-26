@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
+import { AlertDialog, Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
 import {
   ArrowLeftIcon, ArrowDownIcon, ArrowTopLeftIcon, CheckIcon, ClockIcon, DotsHorizontalIcon,
-  EyeOpenIcon, FileIcon, PaperPlaneIcon, Cross2Icon, SpeakerOffIcon,
+  ChatBubbleIcon, EyeOpenIcon, FileIcon, GlobeIcon, PaperPlaneIcon, Cross2Icon, SpeakerOffIcon,
 } from "@radix-ui/react-icons";
-import type { Conversation, Message, Settings } from "./types";
+import { PUBLIC_CHAT, type Conversation, type Message, type Settings } from "./types";
 import type { Strings } from "./strings";
 import { Empty, ProfileAvatar, ToolButton } from "./ui";
+import { RecipientDialog } from "./RecipientDialog";
 
 type Action = (command: string, args?: Record<string, unknown>, notice?: string) => Promise<boolean>;
 const emojis = ["😀", "😊", "😂", "🙂", "😉", "😍", "🤔", "😅", "😮", "😎", "😢", "🙏", "👍", "👏", "🙌", "🤝", "💚", "❤️", "✨", "🎉", "🔥", "💯", "✅", "👀", "💡", "📌", "☕", "🌿"];
@@ -77,9 +78,12 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
   </div>;
 }
 
-export function Chat({ conversation, peer, messages, openCount, settings, t, action, onBack, onLoad, canLoad, draft, onDraft }: {
+export function Chat({ conversation, conversations, peer, messages, openCount, settings, t, action, onBack, onLoad, canLoad, draft, onDraft, publicCount, onChanged }: {
   conversation?: Conversation; peer: string; messages: Message[]; openCount: number; settings: Settings; t: Strings;
   action: Action; onBack?: () => void; onLoad: () => void; canLoad: boolean; draft: string; onDraft: (value: string) => void;
+  publicCount: number;
+  conversations: Conversation[];
+  onChanged: () => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -94,10 +98,18 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
   const [dragging, setDragging] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [submitted, setSubmitted] = useState(new Set<string>());
+  const [editing, setEditing] = useState<(NonNullable<Conversation["roomManagement"]> & { id: string; name: string })>();
+  const [confirm, setConfirm] = useState<"delete" | "leave">();
+  const [managing, setManaging] = useState(false);
+  const [manageError, setManageError] = useState(false);
   const date = new Intl.DateTimeFormat(settings.language, { dateStyle: "medium" });
   const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short" });
   const presence = conversation?.presence ?? "offline";
   const person = conversation?.contact;
+  const isPublic = peer === PUBLIC_CHAT;
+  const alone = isPublic && publicCount < 2;
+  const shared = isPublic || peer.startsWith("room-");
+  const title = isPublic ? t.publicChat : person?.name || (shared ? t.chatRoom : t.conversation);
 
   useLayoutEffect(() => {
     if (emojiCaret.current === null) return;
@@ -112,6 +124,7 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
   }, [latestKey, openCount]);
 
   useEffect(() => {
+    if (shared) return;
     let disposed = false;
     let release: (() => void) | undefined;
     void getCurrentWebview().onDragDropEvent(event => {
@@ -126,7 +139,7 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
       } else setDragging(event.payload.type === "over" || event.payload.type === "enter");
     }).then(unlisten => { if (disposed) unlisten(); else release = unlisten; }).catch(() => undefined);
     return () => { disposed = true; release?.(); };
-  }, [peer, action]);
+  }, [peer, action, shared]);
 
   useEffect(() => {
     const root = list.current;
@@ -157,24 +170,29 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
   }, [messages, peer, submitted]);
 
   async function send() {
-    if (!draft.trim() || sending || tooLong) return;
+    if (!draft.trim() || sending || tooLong || alone) return;
     setSending(true);
     try {
-      if (await action("send_message", { peer, text: draft, replyTo: responding?.id ?? null })) {
+      const sent = shared ? await action("send_shared", { peer, text: draft }) :
+        await action("send_message", { peer, text: draft, replyTo: responding?.id ?? null });
+      if (sent) {
         onDraft(""); setResponding(null); setEmojiOpen(false);
       }
     } finally { setSending(false); textarea.current?.focus(); }
   }
 
-  return <section className="chat-panel" aria-label={t.conversation}>
+  return <section className="chat-panel" aria-label={title}>
     <header className="chat-header">
       {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
-      {person && <ProfileAvatar person={person} presence={presence} />}
+      {shared ? <span className="shared-icon" aria-hidden="true">{isPublic ? <GlobeIcon /> : <ChatBubbleIcon />}</span>
+        : person && <ProfileAvatar person={person} presence={presence} />}
       <div className="chat-person">
-        <div className="contact-name"><strong dir="auto">{person?.name ?? t.conversation}</strong>
+        <div className="contact-name"><strong dir="auto">{title}</strong>
           {conversation?.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </div>
-        <small>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</small>
+        <small>{isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
+          : shared ? conversation?.roomMembers != null && `${conversation.roomMembers.toLocaleString(settings.language)} ${t.members}`
+          : <>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</>}</small>
       </div>
       {conversation && <DropdownMenu.Root>
         <DropdownMenu.Trigger><ToolButton label={t.info}><DotsHorizontalIcon /></ToolButton></DropdownMenu.Trigger>
@@ -185,13 +203,26 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
           <DropdownMenu.Item onSelect={() => void action("preference", { peer, pinned: conversation.pinned, muted: !conversation.muted })}>
             {conversation.muted ? t.unmute : t.mute}
           </DropdownMenu.Item>
+          {conversation.roomManagement && <>
+            <DropdownMenu.Separator />
+            {conversation.roomManagement.owner && <DropdownMenu.Item onSelect={() => {
+              const details = conversation.roomManagement;
+              if (details) setEditing({ ...details, id: peer, name: conversation.contact.name });
+            }}>{t.editRoom}</DropdownMenu.Item>}
+            <DropdownMenu.Item color="red" onSelect={() => {
+              setManageError(false);
+              setConfirm(conversation.roomManagement?.owner ? "delete" : "leave");
+            }}>{conversation.roomManagement.owner ? t.deleteRoom : t.leaveRoom}</DropdownMenu.Item>
+          </>}
         </DropdownMenu.Content>
       </DropdownMenu.Root>}
     </header>
     <div ref={list} className="message-list" role="log" aria-label={t.chats} aria-live="off"
       onScroll={event => setShowJump(event.currentTarget.scrollTop < -80)}>
       <div className="message-content">
-      {!messages.length && <Empty type="chat" title={t.newChat}>{t.newChatBody}</Empty>}
+      {!messages.length && <Empty type="chat" title={shared ? title : t.newChat}>
+        {isPublic ? t.publicHint : shared ? t.roomEmpty : t.newChatBody}
+      </Empty>}
       {canLoad && <Button className="load-older" size="1" variant="soft" onClick={onLoad}>{t.loadOlder}</Button>}
       {messages.map((message, index) => {
         const label = date.format(message.time);
@@ -203,11 +234,12 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
           <div className="message-row" data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
             <article className="bubble" data-file={Boolean(message.file)}>
+              {shared && !message.outgoing && message.author && <bdi className="message-author">{message.author}</bdi>}
               {quote && <blockquote dir="auto">{quote.text || quote.file?.name}</blockquote>}
               {message.text && <p dir="auto">{message.text}</p>}
               {message.file && <Attachment message={message} peer={peer} t={t} action={action} />}
               <footer><time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>
-                {message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
+                {!shared && message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
                   {message.delivery === "read" ? (
                     <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"
                       strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -217,7 +249,7 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
                 </span>}
               </footer>
             </article>
-            {!message.file && <button type="button" className="reply-button" aria-label={t.reply} title={t.reply}
+            {!shared && !message.file && <button type="button" className="reply-button" aria-label={t.reply} title={t.reply}
               onClick={() => { setResponding(message); textarea.current?.focus(); }}><ArrowTopLeftIcon aria-hidden="true" /></button>}
           </div>
         </div>;
@@ -235,11 +267,12 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
         <ToolButton label={t.close} onClick={() => setResponding(null)}><Cross2Icon /></ToolButton>
       </div>}
       {tooLong && <div className="inline-error" role="alert">{t.longMessage}</div>}
-      <div className="composer-row">
-        <ToolButton label={t.attach} disabled={attaching} onClick={async () => {
+      {alone && <div className="public-alone" role="status">{t.noAvailable}</div>}
+      <div className="composer-row" data-shared={shared}>
+        {!shared && <ToolButton label={t.attach} disabled={attaching} onClick={async () => {
           setAttaching(true);
           try { await action("offer_file", { peer, path: null }); } finally { setAttaching(false); }
-        }}><img src="/art/folder.png" alt="" /></ToolButton>
+        }}><img src="/art/folder.png" alt="" /></ToolButton>}
         <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
           value={draft} readOnly={sending} onChange={event => onDraft(event.target.value)} onKeyDown={event => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
@@ -258,11 +291,36 @@ export function Chat({ conversation, peer, messages, openCount, settings, t, act
             }}>{emoji}</button>)}</div>
           </Popover.Content>
         </Popover.Root>
-        <Button className="send-button" type="submit" aria-label={t.send} title={t.send} disabled={!draft.trim() || sending || tooLong}>
+        <Button className="send-button" type="submit" aria-label={t.send} title={t.send} disabled={!draft.trim() || sending || tooLong || alone}>
           <PaperPlaneIcon />
         </Button>
       </div>
     </form>
+    {editing && <RecipientDialog mode="edit" room={editing} language={settings.language} t={t}
+      people={conversations.filter(item => item.managedRooms || editing.members.includes(item.contact.id))
+        .sort((a, b) => Number(editing.members.includes(b.contact.id)) - Number(editing.members.includes(a.contact.id)) ||
+          a.contact.name.localeCompare(b.contact.name, settings.language))}
+      onClose={() => setEditing(undefined)} onDone={() => { setEditing(undefined); onChanged(); }} />}
+    {confirm && <AlertDialog.Root open onOpenChange={open => { if (!open && !managing) setConfirm(undefined); }}>
+      <AlertDialog.Content className="recipient-dialog" maxWidth="380px">
+        <AlertDialog.Title>{confirm === "delete" ? t.deleteRoom : t.leaveRoom}</AlertDialog.Title>
+        <AlertDialog.Description size="2">{confirm === "delete" ? t.deleteRoomHint : t.leaveRoomHint}</AlertDialog.Description>
+        <div className="recipient-form">
+          {manageError && <p className="inline-error" role="alert">{t.failed}</p>}
+          <div className="recipient-buttons">
+            <AlertDialog.Cancel><Button color="gray" variant="soft" disabled={managing}>{t.close}</Button></AlertDialog.Cancel>
+            <Button color="red" loading={managing} onClick={async () => {
+              setManaging(true);
+              setManageError(false);
+              try {
+                if (await action("remove_room", { peer, delete: confirm === "delete" })) setConfirm(undefined);
+                else setManageError(true);
+              } finally { setManaging(false); }
+            }}>{confirm === "delete" ? t.deleteRoom : t.leaveRoom}</Button>
+          </div>
+        </div>
+      </AlertDialog.Content>
+    </AlertDialog.Root>}
     {dragging && <div className="drop-overlay">{t.drop}</div>}
   </section>;
 }

@@ -24,6 +24,7 @@
   background: var(--mine); color: white; --caption: #e0e5ff;
 }
 .bubble p { white-space: pre-wrap; font-size: 15px; margin: 0; line-height: 1.55; }
+.message-author { display: block; color: var(--accent-text); font-size: 12px; font-weight: 650; margin-block-end: 2px; }
 .bubble footer { display: flex; align-items: center; justify-content: end; gap: 5px; margin-top: 3px; color: var(--caption); font-size: 11px; }
 .bubble blockquote { margin: 1px 0 7px; padding: 5px 8px; border-inline-start: 2px solid currentColor; color: var(--caption); font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .receipt { display: inline-flex; }
@@ -79,6 +80,7 @@
   display: grid; grid-template-columns: var(--composer-control) minmax(0, 1fr) repeat(2, var(--composer-control));
   align-items: end; gap: 4px;
 }
+.composer-row[data-shared="true"] { grid-template-columns: minmax(0, 1fr) repeat(2, var(--composer-control)); }
 .composer textarea {
   display: block; min-width: 0; width: 100%; min-height: var(--composer-control); max-height: min(134px, 34vh);
   font-size: 14px; line-height: 22px; field-sizing: content; overflow-y: auto;
@@ -91,6 +93,7 @@
 }
 .composer-row > .rt-IconButton:focus-visible, .composer-row > .send-button:focus-visible { outline-offset: -2px; }
 .composer .inline-error { margin: 4px 6px 6px; text-align: start; }
+.public-alone { margin: 3px 6px 6px; color: var(--muted); font-size: 13px; }
 .send-button svg { width: 18px; height: 18px; }
 .reply-preview { display: flex; gap: 7px; align-items: center; margin: 3px 4px 8px; border-inline-start: 3px solid var(--accent); padding-inline: 8px; font-size: 13px; color: var(--muted); }
 .reply-preview bdi { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

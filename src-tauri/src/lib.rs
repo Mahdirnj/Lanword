@@ -3,6 +3,7 @@ mod files;
 mod local_test;
 mod model;
 mod network;
+mod rooms;
 mod storage;
 mod transport;
 
@@ -155,10 +156,16 @@ pub fn run() {
             commands::choose_download_directory,
             commands::set_presence,
             commands::send_message,
+            commands::broadcast_message,
+            commands::create_room,
+            commands::edit_room,
+            commands::remove_room,
+            commands::send_shared,
             commands::read_messages,
             commands::active_chat,
             commands::open_chat,
             commands::show_ready_chat,
+            commands::close_chat_window,
             commands::preference,
             commands::offer_file,
             commands::decide_file,

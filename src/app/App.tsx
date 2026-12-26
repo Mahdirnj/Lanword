@@ -7,7 +7,7 @@ import { Chat } from "./Chat";
 import { Directory } from "./Directory";
 import { Onboarding, Preferences } from "./Preferences";
 import { strings } from "./strings";
-import type { Message, Settings, Snapshot } from "./types";
+import { PUBLIC_CHAT, type Message, type Settings, type Snapshot } from "./types";
 import { ToolButton } from "./ui";
 import "./app.css";
 import "./chat.css";
@@ -21,6 +21,7 @@ export default function App() {
   const [peer, setPeer] = useState(initialPeer);
   const [tabs, setTabs] = useState(initialPeer ? [initialPeer] : []);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loadedPeer, setLoadedPeer] = useState<string | null>(null);
   const [chatOpenCount, setChatOpenCount] = useState(0);
   const [limit, setLimit] = useState(60);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -32,6 +33,7 @@ export default function App() {
   const revealedChat = useRef(false);
   const generation = useRef(0);
   const request = useRef(0);
+  const applied = useRef(0);
   const position = useRef({ peer, limit });
   position.current = { peer, limit };
   const language = preferences?.language ?? setupLanguage ?? snapshot?.settings.language ?? "en";
@@ -39,6 +41,9 @@ export default function App() {
   const settingTheme = preferences?.theme ?? snapshot?.settings.theme ?? "system";
   const mode = settingTheme === "system" ? (systemDark ? "dark" : "light") : settingTheme;
   const direction = language === "fa" ? "rtl" : "ltr";
+  const conversation = snapshot?.conversations.find(item => item.contact.id === peer);
+  const unavailableRoom = Boolean(peer?.startsWith("room-") && loadedPeer === peer && !conversation);
+  const visibleTabs = tabs.filter(id => !id.startsWith("room-") || snapshot?.conversations.some(item => item.contact.id === id));
 
   const refresh = useCallback(async () => {
     const current = position.current;
@@ -49,9 +54,13 @@ export default function App() {
         invoke<Snapshot>("snapshot"),
         current.peer ? invoke<Message[]>("timeline", current) : Promise.resolve([]),
       ]);
-      if (epoch !== generation.current || id !== request.current) return;
+      if (epoch !== generation.current || id <= applied.current) return;
+      applied.current = id;
       setSnapshot(data);
-      if (current.peer === position.current.peer) setMessages(timeline);
+      if (current.peer === position.current.peer && current.limit === position.current.limit) {
+        setMessages(timeline);
+        setLoadedPeer(current.peer);
+      }
     } catch (reason) {
       if (epoch === generation.current && id === request.current) setError(String(reason));
     }
@@ -75,7 +84,7 @@ export default function App() {
       if (id !== null) void refresh();
       return;
     }
-    setPeer(id); setMessages([]); setLimit(60);
+    setPeer(id); setLoadedPeer(null); setMessages([]); setLimit(60);
   }, [refresh]);
 
   useEffect(() => {
@@ -139,21 +148,33 @@ export default function App() {
     void invoke("active_chat", { peer }).then(refresh).catch(reason => setError(String(reason)));
   }, [peer, limit, refresh]);
 
+  useEffect(() => {
+    if (!unavailableRoom || !peer) return;
+    const remaining = tabs.filter(id => id !== peer);
+    setTabs(remaining);
+    const fallback = remaining.filter(id => !id.startsWith("room-") ||
+      snapshot?.conversations.some(item => item.contact.id === id)).pop();
+    if (chatWindow && !fallback) {
+      void invoke("close_chat_window").catch(reason => setError(String(reason)));
+    }
+    select(fallback ?? null);
+  }, [peer, select, snapshot, tabs, unavailableRoom]);
+
   function open(id: string) {
-    if (snapshot?.settings.layout === "main") select(id);
+    if (id !== PUBLIC_CHAT && snapshot?.settings.layout === "main") select(id);
     else void action("open_chat", { peer: id });
   }
 
   function closeTab(id: string) {
     const remaining = tabs.filter(tab => tab !== id);
     setTabs(remaining);
-    if (id === peer) select(remaining[remaining.length - 1] ?? null);
+    if (id === peer) select(visibleTabs.filter(tab => tab !== id).pop() ?? null);
   }
 
   return <Theme appearance={mode} accentColor="indigo" grayColor="slate" radius="medium">
     <div className="shell">
       {error && !preferences && <div className="feedback" data-error="true" role="alert">
-        <span><strong>{t.failed}</strong><small dir="auto">{error}</small></span>
+        <span><strong>{t.failed}</strong><small dir="auto">{error === "no public recipients" ? t.noAvailable : error}</small></span>
         <ToolButton label={t.close} onClick={() => setError("")}><Cross2Icon /></ToolButton>
       </div>}
       {!snapshot && <div className="app-loading">
@@ -166,17 +187,20 @@ export default function App() {
           return saved;
         }} />}
       {snapshot?.settings.name && !chatWindow && !peer &&
-        <Directory snapshot={snapshot} t={t} open={open} onSettings={() => setPreferences(snapshot.settings)} query={query} onQuery={setQuery} onPresence={value => void action("set_presence", { value })} />}
-      {snapshot?.settings.name && chatWindow && tabs.length > 1 && <div className="chat-tabs" aria-label={t.chats}>
-        {tabs.map(id => <div key={id} className="chat-tab" data-active={id === peer}>
+        <Directory snapshot={snapshot} t={t} open={open} onSettings={() => setPreferences(snapshot.settings)}
+          query={query} onQuery={setQuery} onChanged={() => void refresh()} onPresence={value => void action("set_presence", { value })} />}
+      {snapshot?.settings.name && chatWindow && visibleTabs.length > 1 && <div className="chat-tabs" aria-label={t.chats}>
+        {visibleTabs.map(id => <div key={id} className="chat-tab" data-active={id === peer}>
           <button type="button" aria-pressed={id === peer} onClick={() => select(id)} dir="auto">
-            {snapshot.conversations.find(item => item.contact.id === id)?.contact.name ?? t.conversation}
+            {snapshot.conversations.find(item => item.contact.id === id)?.contact.name || (id.startsWith("room-") ? t.chatRoom : t.conversation)}
           </button>
           <ToolButton label={t.close} onClick={() => closeTab(id)}><Cross2Icon /></ToolButton>
         </div>)}
       </div>}
-      {snapshot?.settings.name && peer && <Chat key={peer} peer={peer} messages={messages} openCount={chatOpenCount} settings={snapshot.settings} t={t} action={action}
-        conversation={snapshot.conversations.find(item => item.contact.id === peer)}
+      {unavailableRoom && <p className="app-loading" role="status">{t.roomUnavailable}</p>}
+      {snapshot?.settings.name && peer && !unavailableRoom && <Chat key={peer} peer={peer} messages={messages} openCount={chatOpenCount} settings={snapshot.settings} t={t} action={action}
+        conversation={conversation} conversations={snapshot.conversations} onChanged={() => void refresh()}
+        publicCount={1 + snapshot.conversations.filter(item => item.sharedChats).length}
         onBack={chatWindow ? undefined : () => select(null)}
         onLoad={() => setLimit(value => value + 60)} canLoad={messages.length >= limit}
         draft={drafts[peer] ?? ""} onDraft={value => setDrafts(current => ({ ...current, [peer]: value }))} />}

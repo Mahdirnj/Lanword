@@ -1,5 +1,6 @@
 export type Presence = "online" | "away" | "busy" | "offline";
 export type Layout = "tabs" | "separate" | "main";
+export const PUBLIC_CHAT = "public";
 
 export interface Settings {
   name: string;
@@ -31,6 +32,11 @@ export interface Conversation {
   time: number | null;
   pinned: boolean;
   muted: boolean;
+  available: boolean;
+  sharedChats: boolean;
+  managedRooms: boolean;
+  roomMembers: number | null;
+  roomManagement: { owner: boolean; revision: number; members: string[] } | null;
 }
 
 export interface Snapshot {
@@ -40,6 +46,7 @@ export interface Snapshot {
   conversations: Conversation[];
   networkError: string | null;
   localTest: boolean;
+  publicUnread: number;
 }
 
 export interface Message {
@@ -52,4 +59,5 @@ export interface Message {
   transfer: "offered" | "accepted" | "rejected" | "cancelled" | "complete" | null;
   progress: number;
   reply: string | null;
+  author?: string;
 }

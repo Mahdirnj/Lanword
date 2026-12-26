@@ -2,6 +2,8 @@ use crate::{
     files::{local_directory, local_path, safe_file_name},
     model::*,
     network::Lanword,
+    rooms,
+    storage::Store,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
@@ -35,6 +37,19 @@ pub struct Conversation {
     time: Option<i64>,
     pinned: bool,
     muted: bool,
+    available: bool,
+    shared_chats: bool,
+    managed_rooms: bool,
+    room_members: Option<usize>,
+    room_management: Option<RoomManagement>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomManagement {
+    owner: bool,
+    revision: u32,
+    members: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -46,10 +61,11 @@ pub struct Snapshot {
     conversations: Vec<Conversation>,
     network_error: Option<String>,
     local_test: bool,
+    public_unread: u32,
 }
 
 fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
-    let active = state.peers.lock().unwrap().clone();
+    let active = state.reachable_peers();
     let store = state.store.lock().unwrap();
     let mut contacts: std::collections::BTreeMap<_, _> = store
         .contacts()?
@@ -90,6 +106,58 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
             time,
             pinned,
             muted,
+            available: active.contains_key(&id),
+            shared_chats: active.get(&id).is_some_and(|peer| peer.shared_chats),
+            managed_rooms: active.get(&id).is_some_and(|peer| peer.managed_rooms),
+            room_members: None,
+            room_management: None,
+        });
+    }
+    let mut statement = store.connection.prepare(
+        "SELECT r.detail, m.text, COALESCE(m.time,r.created), COALESCE(p.pinned,0), COALESCE(p.muted,0),
+                (SELECT count(*) FROM shared_messages WHERE room=r.id AND read=0)
+         FROM rooms r
+         LEFT JOIN shared_messages m ON m.rowid=(
+           SELECT rowid FROM shared_messages WHERE room=r.id ORDER BY time DESC,rowid DESC LIMIT 1
+         )
+         LEFT JOIN preferences p ON p.peer=r.id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let room: rooms::Room = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if !room.visible(&state.id, rooms::departure(&store.connection, &room.id)?) {
+            continue;
+        }
+        let owner = room.owner() == state.id;
+        let member_count = room.members.len();
+        conversations.push(Conversation {
+            contact: Contact {
+                id: room.id,
+                name: room.name,
+                username: String::new(),
+                avatar: 0,
+                photo: None,
+            },
+            presence: Presence::Offline,
+            unread: row.get(5)?,
+            last: row.get(1)?,
+            last_file: false,
+            time: row.get(2)?,
+            pinned: row.get(3)?,
+            muted: row.get(4)?,
+            available: false,
+            shared_chats: false,
+            managed_rooms: false,
+            room_members: Some(member_count),
+            room_management: Some(RoomManagement {
+                owner,
+                revision: room.revision,
+                members: room
+                    .members
+                    .into_iter()
+                    .filter(|id| id != &state.id)
+                    .collect(),
+            }),
         });
     }
     Ok(Snapshot {
@@ -99,6 +167,11 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
         conversations,
         network_error: state.network_error.lock().unwrap().clone(),
         local_test: state.local_test.is_some(),
+        public_unread: store.connection.query_row(
+            "SELECT count(*) FROM shared_messages WHERE room=?1 AND read=0",
+            [rooms::PUBLIC],
+            |r| r.get(0),
+        )?,
     })
 }
 
@@ -207,10 +280,7 @@ pub fn send_message(
     reply_to: Option<Uuid>,
 ) -> Reply<()> {
     reply((|| {
-        let text = text.trim().to_owned();
-        if text.is_empty() || text.len() > TEXT_LIMIT {
-            return Err("invalid message length".into());
-        }
+        let text = text_message(&text)?.to_owned();
         known(&state, &peer)?;
         state.store.lock().unwrap().insert(&Message {
             id: Uuid::new_v4(),
@@ -223,9 +293,112 @@ pub fn send_message(
             transfer: None,
             progress: 0,
             reply: reply_to,
+            author: None,
         })?;
         Ok(())
     })())
+}
+
+#[tauri::command]
+pub fn broadcast_message(
+    app: AppHandle,
+    state: AppState<'_>,
+    text: String,
+    recipients: Option<Vec<String>>,
+) -> Reply<usize> {
+    reply((|| {
+        let text = text_message(&text)?;
+        let mut available = state.reachable_peers();
+        let recipients = match recipients {
+            Some(mut ids) => {
+                ids.sort_unstable();
+                ids.dedup();
+                ids.iter()
+                    .map(|id| {
+                        available
+                            .remove(id)
+                            .ok_or("one or more recipients are unavailable")
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+            }
+            None => available.into_values().collect(),
+        };
+        if recipients.is_empty() {
+            return Err("no available recipients".into());
+        }
+        let mut store = state.store.lock().unwrap();
+        if store.settings()?.name.is_empty() {
+            return Err("profile unavailable".into());
+        }
+        let transaction = store.connection.transaction()?;
+        let time = now();
+        for peer in &recipients {
+            let id = &peer.contact.id;
+            transaction.execute(
+                "INSERT OR IGNORE INTO contacts VALUES(?1,?2)",
+                params![id, serde_json::to_string(&peer.contact)?],
+            )?;
+            Store::insert_message(
+                &transaction,
+                &Message {
+                    id: Uuid::new_v4(),
+                    peer: id.clone(),
+                    outgoing: true,
+                    text: text.to_owned(),
+                    time,
+                    delivery: "queued".into(),
+                    file: None,
+                    transfer: None,
+                    progress: 0,
+                    reply: None,
+                    author: None,
+                },
+            )?;
+        }
+        transaction.commit()?;
+        let _ = app.emit("lanword-change", ());
+        Ok(recipients.len())
+    })())
+}
+
+#[tauri::command]
+pub fn create_room(
+    app: AppHandle,
+    state: AppState<'_>,
+    name: String,
+    recipients: Vec<String>,
+) -> Reply<String> {
+    let id = reply(rooms::create(&state, name, recipients))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn send_shared(app: AppHandle, state: AppState<'_>, peer: String, text: String) -> Reply<()> {
+    reply(rooms::send(&state, peer, &text))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn edit_room(
+    app: AppHandle,
+    state: AppState<'_>,
+    peer: String,
+    revision: u32,
+    name: String,
+    recipients: Vec<String>,
+) -> Reply<()> {
+    reply(rooms::edit(&state, &peer, revision, name, recipients))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_room(app: AppHandle, state: AppState<'_>, peer: String, delete: bool) -> Reply<()> {
+    reply(rooms::remove_or_leave(&state, &peer, delete))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -248,6 +421,9 @@ pub fn read_messages(
             .unwrap()
             .mark_read(&peer, &ids[..ids.len().min(3000)]),
     )?;
+    if peer == rooms::PUBLIC {
+        let _ = window.emit_to("main", "lanword-change", ());
+    }
     Ok(true)
 }
 
@@ -264,13 +440,13 @@ pub fn active_chat(window: WebviewWindow, state: AppState<'_>, peer: Option<Stri
 #[tauri::command]
 pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Reply<()> {
     reply((|| {
-        known(&state, &peer)?;
+        known_conversation(&state, &peer)?;
         let settings = state.store.lock().unwrap().settings()?;
         let layout = settings.layout;
-        if layout == Layout::Main {
+        if peer != rooms::PUBLIC && layout == Layout::Main {
             return Ok(());
         }
-        let label = if layout == Layout::Tabs {
+        let label = if peer != rooms::PUBLIC && layout == Layout::Tabs {
             "chats".into()
         } else {
             format!("chat-{peer}")
@@ -301,7 +477,12 @@ pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Rep
                 &label,
                 WebviewUrl::App(format!("index.html?peer={peer}").into()),
             )
-            .title("Lanword")
+            .title(if peer == rooms::PUBLIC {
+                match settings.language {
+                    Language::Fa => "گفت‌وگوی عمومی · Lanword",
+                    Language::En => "Public chat · Lanword",
+                }
+            } else { "Lanword" })
             .visible(false)
             .focused(false)
             .theme(theme)
@@ -313,6 +494,17 @@ pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Rep
         }
         Ok(())
     })())
+}
+
+fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
+    if peer == rooms::PUBLIC {
+        return Ok(());
+    }
+    if rooms::is_shared(peer) {
+        rooms::active(&state.store.lock().unwrap().connection, peer, &state.id)?;
+        return Ok(());
+    }
+    known(state, peer)
 }
 
 #[tauri::command]
@@ -327,9 +519,17 @@ pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
 }
 
 #[tauri::command]
+pub fn close_chat_window(window: WebviewWindow) -> Reply<()> {
+    if window.label() == "chats" || window.label().starts_with("chat-room-") {
+        window.close().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn preference(state: AppState<'_>, peer: String, pinned: bool, muted: bool) -> Reply<()> {
     reply((|| {
-        known(&state, &peer)?;
+        known_conversation(&state, &peer)?;
         state.store.lock().unwrap().connection.execute(
             "INSERT INTO preferences VALUES(?1,?2,?3) ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted",
             params![peer, pinned, muted],
@@ -434,6 +634,7 @@ pub async fn offer_file(
             transfer: Some("offered".into()),
             progress: 0,
             reply: None,
+            author: None,
         })?;
         Ok(())
     })

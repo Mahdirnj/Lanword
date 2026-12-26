@@ -1,19 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, DropdownMenu, TextField } from "@radix-ui/themes";
-import { ChevronDownIcon, Cross2Icon, DrawingPinIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
+import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
 import { Brand, Empty, ProfileAvatar, ToolButton } from "./ui";
+import { RecipientDialog } from "./RecipientDialog";
 import type { Strings } from "./strings";
-import type { Conversation, Presence, Snapshot } from "./types";
+import { PUBLIC_CHAT, type Conversation, type Presence, type Snapshot } from "./types";
 
 const statuses: Presence[] = ["online", "away", "busy", "offline"];
 const filters = ["all", "unreadFilter", "pinned"] as const;
 
-export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSettings }: {
+export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSettings, onChanged }: {
   snapshot: Snapshot; t: Strings; open: (peer: string) => void; onPresence: (value: Presence) => void;
-  query: string; onQuery: (value: string) => void; onSettings: () => void;
+  query: string; onQuery: (value: string) => void; onSettings: () => void; onChanged: () => void;
 }) {
   const { settings, conversations } = snapshot;
   const [filter, setFilter] = useState<typeof filters[number]>("all");
+  const [dialog, setDialog] = useState<"broadcast" | "room">();
+  const [broadcastQueued, setBroadcastQueued] = useState(false);
+  const dialogTrigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short" });
   const date = new Intl.DateTimeFormat(settings.language, { month: "short", day: "numeric" });
@@ -24,7 +28,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   const items = contacts.filter(item => {
     if (filter === "unreadFilter" && !item.unread) return false;
     if (filter === "pinned" && !item.pinned) return false;
-    return [item.contact.name, item.contact.username, item.last].some(text => text?.toLocaleLowerCase().includes(search));
+    return [item.contact.name || t.chatRoom, item.contact.username, item.last].some(text => text?.toLocaleLowerCase().includes(search));
   }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.time ?? 0) - (a.time ?? 0) ||
     a.contact.name.localeCompare(b.contact.name, settings.language));
 
@@ -41,14 +45,17 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
 
   function row(item: Conversation) {
     const contact = item.contact;
+    const room = item.roomMembers != null;
     return <button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
-      <ProfileAvatar person={contact} presence={item.presence} />
+      {room ? <span className="shared-icon" aria-hidden="true"><ChatBubbleIcon /></span> :
+        <ProfileAvatar person={contact} presence={item.presence} />}
       <span className="person-copy">
-        <span className="contact-name"><strong><bdi>{contact.name}</bdi></strong>
+        <span className="contact-name"><strong><bdi>{contact.name || t.chatRoom}</bdi></strong>
           {item.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </span>
         <small>{item.last || item.lastFile
-          ? <bdi>{item.last || t.file}</bdi> : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
+          ? <bdi>{item.last || t.file}</bdi> : room ? `${item.roomMembers?.toLocaleString(settings.language)} ${t.members}`
+          : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
       </span>
       <span className="person-meta">
         {item.time !== null && <time>{new Date(item.time).toDateString() === today ? time.format(item.time) : date.format(item.time)}</time>}
@@ -80,12 +87,49 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
         <TextField.Slot>{query ? <ToolButton label={t.clear} onClick={() => { onQuery(""); input.current?.focus(); }}><Cross2Icon /></ToolButton>
           : <kbd dir="ltr">Ctrl K</kbd>}</TextField.Slot>
       </TextField.Root>
-      {(contacts.length > 0 || filter !== "all") && <div className="filters" role="group" aria-label={t.chats}>
-        {filters.map(key => <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>
-          {t[key]}{key === "unreadFilter" && unread > 0 && <span>{unread.toLocaleString(settings.language)}</span>}
-        </button>)}
-      </div>}
+      <div className="directory-toolbar">
+        <div className="filters" role="group" aria-label={t.chats}>
+          {filters.map(key => <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>
+            {t[key]}{key === "unreadFilter" && unread > 0 && <span>{unread > 99 ? "99+" : unread.toLocaleString(settings.language)}</span>}
+          </button>)}
+        </div>
+        <div className="conversation-actions">
+          <ToolButton label={t.broadcast} aria-haspopup="dialog" onClick={event => {
+            dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("broadcast");
+          }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9" />
+            <circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none" />
+          </svg></ToolButton>
+          <ToolButton label={t.createRoom} aria-haspopup="dialog" onClick={event => {
+            dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("room");
+          }}><ChatBubbleIcon /></ToolButton>
+          <ToolButton className="public-chat-button" label={t.publicChat}
+            aria-description={snapshot.publicUnread > 0 ? `${snapshot.publicUnread.toLocaleString(settings.language)} ${t.unread}` : undefined}
+            onClick={() => open(PUBLIC_CHAT)}><GlobeIcon />
+            {snapshot.publicUnread > 0 && <span className="public-unread-dot" aria-hidden="true" />}
+          </ToolButton>
+        </div>
+      </div>
     </div>
+    {dialog && <RecipientDialog mode={dialog} t={t} language={settings.language}
+      people={conversations.filter(item => dialog === "broadcast" ? item.available : item.managedRooms)
+        .sort((a, b) => a.contact.name.localeCompare(b.contact.name, settings.language))}
+      onClose={() => {
+        setDialog(undefined);
+        window.setTimeout(() => dialogTrigger.current?.focus(), 0);
+      }} onDone={room => {
+        setDialog(undefined);
+        onChanged();
+        if (room) open(room);
+        else {
+          setBroadcastQueued(true);
+          window.setTimeout(() => dialogTrigger.current?.focus(), 0);
+        }
+      }} />}
+    {broadcastQueued && <div className="broadcast-notice" role="status">
+      <span>{t.broadcastQueued}</span>
+      <ToolButton label={t.close} onClick={() => setBroadcastQueued(false)}><Cross2Icon /></ToolButton>
+    </div>}
     {snapshot.networkError && <p className="inline-error" role="alert" title={snapshot.networkError}>{t.networkError}</p>}
     <div className="people-list" key={filter}>
       {items.length > 0 ? items.map(row) : search || filter !== "all"
