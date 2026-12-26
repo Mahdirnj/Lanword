@@ -62,6 +62,7 @@ export interface Conversation {
   contact: Contact;
   presence: Presence;
   unread: number;
+  typing: boolean;
   last: string | null;
   lastFile: boolean;
   time: number | null;
@@ -87,6 +88,7 @@ export interface Snapshot {
 }
 
 export interface Message {
+  peer: string;
   id: string;
   outgoing: boolean;
   text: string;

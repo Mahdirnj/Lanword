@@ -106,6 +106,14 @@ impl Channel {
         self.write(&serde_json::to_vec(packet)?)
     }
 
+    pub fn next_packet(&mut self) -> Result<Option<Packet>> {
+        // EOF is clean only between packets, never inside a frame.
+        if self.stream.peek(&mut [0])? == 0 {
+            return Ok(None);
+        }
+        self.packet().map(Some)
+    }
+
     pub fn packet(&mut self) -> Result<Packet> {
         Ok(serde_json::from_slice(self.read()?)?)
     }

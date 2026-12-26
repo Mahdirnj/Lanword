@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
-import { Brand, Empty, GroupAvatar, ProfileAvatar, ToolButton } from "./ui";
+import { Brand, Empty, GroupAvatar, ProfileAvatar, ToolButton, TypingIndicator } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
 import type { Strings } from "./strings";
 import { PUBLIC_CHAT, type Conversation, type Presence, type Snapshot } from "./types";
@@ -23,7 +23,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   const date = new Intl.DateTimeFormat(settings.language, { month: "short", day: "numeric" });
   const today = new Date().toDateString();
   const search = query.trim().toLocaleLowerCase();
-  const contacts = conversations.filter(item => item.time !== null || item.pinned || item.presence !== "offline");
+  const contacts = conversations.filter(item => item.typing || item.time !== null || item.pinned || item.presence !== "offline");
   const unread = contacts.reduce((count, item) => count + item.unread, 0);
   const items = contacts.filter(item => {
     if (filter === "unreadFilter" && !item.unread) return false;
@@ -55,7 +55,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
         <span className="contact-name"><strong><bdi>{contact.name || t.chatRoom}</bdi></strong>
           {item.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </span>
-        <small>{!settings.hidePreviews && (item.last || item.lastFile)
+        <small>{item.typing ? <TypingIndicator label={t.typing} /> : !settings.hidePreviews && (item.last || item.lastFile)
           ? <bdi>{item.last || t.file}</bdi> : room ? `${item.roomMembers?.toLocaleString(settings.language)} ${t.members}`
           : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
       </span>
@@ -108,7 +108,9 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
           <ToolButton className="public-chat-button" label={t.publicChat}
             aria-description={snapshot.publicUnread > 0 ? `${snapshot.publicUnread.toLocaleString(settings.language)} ${t.unread}` : undefined}
             onClick={() => open(PUBLIC_CHAT)}><GlobeIcon />
-            {snapshot.publicUnread > 0 && <span className="public-unread-dot" aria-hidden="true" />}
+            {snapshot.publicUnread > 0 && <span className="public-unread" dir="ltr" aria-hidden="true">
+              {snapshot.publicUnread > 99 ? "99+" : snapshot.publicUnread.toLocaleString(settings.language)}
+            </span>}
           </ToolButton>
         </div>
       </div>

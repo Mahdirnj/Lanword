@@ -32,6 +32,7 @@ pub struct Conversation {
     contact: Contact,
     presence: Presence,
     unread: u32,
+    typing: bool,
     last: Option<String>,
     last_file: bool,
     time: Option<i64>,
@@ -68,6 +69,11 @@ pub struct Snapshot {
 
 fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
     let active = state.reachable_peers();
+    let typing = {
+        let mut indicators = state.typing.lock().unwrap();
+        indicators.retain(|_, time| time.elapsed() < std::time::Duration::from_secs(5));
+        indicators.clone()
+    };
     let store = state.store.lock().unwrap();
     let mut contacts: std::collections::BTreeMap<_, _> = store
         .contacts()?
@@ -82,11 +88,11 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
     let mut conversations = Vec::new();
     for (id, contact) in contacts {
         let (last, last_file, time) = store.connection.query_row(
-            "SELECT text,file IS NOT NULL,time FROM messages WHERE peer=?1 ORDER BY time DESC,rowid DESC LIMIT 1",
+            "SELECT text,file IS NOT NULL,time FROM messages WHERE room IS NULL AND peer=?1 ORDER BY time DESC,rowid DESC LIMIT 1",
             [&id], |r| Ok((Some(r.get(0)?), r.get(1)?, Some(r.get(2)?))),
         ).optional()?.unwrap_or((None, false, None));
         let unread = store.connection.query_row(
-            "SELECT count(*) FROM messages WHERE peer=?1 AND outgoing=0 AND delivery='delivered'",
+            "SELECT count(*) FROM messages WHERE room IS NULL AND peer=?1 AND outgoing=0 AND delivery='delivered'",
             [&id],
             |r| r.get(0),
         )?;
@@ -103,6 +109,7 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
             contact,
             presence: active.get(&id).map_or(Presence::Offline, |p| p.presence),
             unread,
+            typing: typing.contains_key(&id),
             last,
             last_file,
             time,
@@ -143,6 +150,7 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
             },
             presence: Presence::Offline,
             unread: row.get(5)?,
+            typing: false,
             last: row.get(1)?,
             last_file: false,
             time: row.get(2)?,
@@ -463,7 +471,7 @@ pub fn create_room(
 
 #[tauri::command]
 pub fn send_shared(app: AppHandle, state: AppState<'_>, peer: String, text: String) -> Reply<()> {
-    reply(rooms::send(&state, peer, &text))?;
+    reply(rooms::send(&state, peer, &text, None))?;
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -657,10 +665,30 @@ fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
     known(state, peer)
 }
 
+fn place_window(window: &WebviewWindow) -> tauri::Result<()> {
+    let Some(main) = window.app_handle().get_webview_window("main") else { return Ok(()) };
+    let Some(monitor) = main.current_monitor()? else { return Ok(()) };
+    let area = monitor.work_area();
+    let pos = main.outer_position()?;
+    let parent = main.outer_size()?;
+    let size = window.outer_size()?;
+    let gap = (10.0 * monitor.scale_factor()).round() as i32;
+    let left = area.position.x;
+    let top = area.position.y;
+    let max_x = left + (area.size.width.saturating_sub(size.width)) as i32;
+    let max_y = top + (area.size.height.saturating_sub(size.height)) as i32;
+    let right = pos.x + parent.width as i32 + gap;
+    let before = pos.x - size.width as i32 - gap;
+    let x = if right <= max_x { right } else if before >= left { before }
+        else { pos.x + (parent.width as i32 - size.width as i32) / 2 };
+    window.set_position(tauri::PhysicalPosition::new(x.clamp(left,max_x),pos.y.clamp(top,max_y)))
+}
+
 #[tauri::command]
 pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
     reply((|| {
         if matches!(window.label(), "settings" | "chats") || window.label().starts_with("chat-") {
+            let _ = place_window(&window);
             window.show()?;
             window.set_focus()?;
         }
@@ -722,7 +750,7 @@ pub async fn offer_file(
 ) -> Reply<()> {
     let state = state.inner().clone();
     worker(move || {
-        known(&state, &peer)?;
+        known_conversation(&state, &peer)?;
         let source = match path {
             Some(path) => path,
             None => {
@@ -769,6 +797,13 @@ pub async fn offer_file(
             let _ = fs::remove_file(&partial);
         }
         copied?;
+        let attachment = Attachment { name, size, mime: mime(&source).into() };
+        if rooms::is_shared(&peer) {
+            let name = attachment.name.clone();
+            let result = rooms::send(&state, peer, &name, Some((id, attachment)));
+            if result.is_err() { let _ = fs::remove_file(file); }
+            return result;
+        }
         state.store.lock().unwrap().insert(&Message {
             id,
             peer,
@@ -776,11 +811,7 @@ pub async fn offer_file(
             text: String::new(),
             time: now(),
             delivery: "queued".into(),
-            file: Some(Attachment {
-                name,
-                size,
-                mime: mime(&source).into(),
-            }),
+            file: Some(attachment),
             transfer: Some("offered".into()),
             progress: 0,
             reply: None,

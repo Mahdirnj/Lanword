@@ -1,11 +1,12 @@
 const en = {
+  typing: "Typing",
   pictures: "Pictures", initials: "Initials",
   presetNames: ["Ink cloud", "Orchid", "Neon hallway", "Sunrise", "Bubbles", "Mosaic",
     "Lagoon", "Blue marble", "Coral", "Lava", "Silk", "Prism"],
   customWav: "Choose local WAV", wavError: "Choose a playable WAV file on this PC.",
   compactList: "Compact chat list", hidePreviews: "Hide message previews in chat list", reduceMotion: "Reduce motion",
   accent: "Accent color", colors: { indigo: "Indigo", teal: "Teal", violet: "Violet", blue: "Blue" },
-  composerKeys: "While typing a message", directFile: "Attach in private chat", listKeys: "Chat list",
+  composerKeys: "While typing a message", directFile: "Attach a file", listKeys: "Chat list",
   windowsAlerts: "Windows notifications", soundTab: "Sounds", soundEvents: "Event sounds",
   statusAlerts: "Notify when coworkers join or leave", quietBusy: "Pause notifications when busy",
   muteBusy: "Mute sounds when busy", sounds: "Notification sounds", previewSound: "Play sound", soundError: "Unable to play the sound",
@@ -81,13 +82,14 @@ const en = {
 };
 
 const fa: typeof en = {
+  typing: "در حال تایپ",
   pictures: "تصاویر", initials: "حروف",
   presetNames: ["ابر جوهر", "ارکیده", "راهروی نئون", "طلوع", "حباب", "موزاییک",
     "تالاب", "مرمر آبی", "مرجان", "گدازه", "ابریشم", "منشور"],
   customWav: "انتخاب فایل WAV از رایانه", wavError: "یک فایل WAV قابل پخش از این رایانه انتخاب کنید.",
   compactList: "فهرست فشردهٔ گفتگوها", hidePreviews: "پنهان کردن متن پیام در فهرست", reduceMotion: "کاهش حرکت و انیمیشن",
   accent: "رنگ اصلی", colors: { indigo: "نیلی", teal: "سبزآبی", violet: "بنفش", blue: "آبی" },
-  composerKeys: "هنگام نوشتن پیام", directFile: "پیوست در گفتگوی خصوصی", listKeys: "فهرست گفتگوها",
+  composerKeys: "هنگام نوشتن پیام", directFile: "پیوست فایل", listKeys: "فهرست گفتگوها",
   windowsAlerts: "اعلان‌های ویندوز", soundTab: "صداها", soundEvents: "صدای رویدادها",
   statusAlerts: "اعلان ورود و خروج همکاران", quietBusy: "توقف اعلان‌ها در حالت مشغول",
   muteBusy: "قطع صداها در حالت مشغول", sounds: "صدای اعلان‌ها", previewSound: "پخش صدا", soundError: "پخش صدا امکان‌پذیر نیست",

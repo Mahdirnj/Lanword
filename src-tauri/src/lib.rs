@@ -212,6 +212,7 @@ pub fn run() {
             commands::choose_download_directory,
             commands::set_presence,
             commands::send_message,
+            network::set_typing,
             commands::broadcast_message,
             commands::create_room,
             commands::edit_room,

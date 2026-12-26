@@ -48,6 +48,14 @@ pub struct Peer {
     pub shared_chats: bool,
     pub managed_rooms: bool,
     seen: Instant,
+    pending_typing: Option<(Instant, bool)>,
+}
+
+#[tauri::command]
+pub fn set_typing(state: tauri::State<'_, Arc<Lanword>>, peer: String, typing: bool) {
+    if let Some(target) = state.peers.lock().unwrap().get_mut(&peer) {
+        target.pending_typing = Some((Instant::now(), typing));
+    }
 }
 
 pub struct Lanword {
@@ -55,6 +63,7 @@ pub struct Lanword {
     pub local_test: Option<LocalTest>,
     pub store: Mutex<Store>,
     pub peers: Mutex<HashMap<String, Peer>>,
+    pub typing: Mutex<HashMap<String, Instant>>,
     pub active: Mutex<HashMap<String, String>>,
     pub network_error: Mutex<Option<String>>,
     pub stopping: AtomicBool,
@@ -86,6 +95,7 @@ impl Lanword {
             local_test,
             store: Mutex::new(store),
             peers: Mutex::new(HashMap::new()),
+            typing: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
             network_error: Mutex::new(None),
             stopping: AtomicBool::new(false),
@@ -255,6 +265,7 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
         } else {
             let mut contact = beacon.contact;
             contact.photo = None;
+            let pending_typing = peers.get(&contact.id).and_then(|peer| peer.pending_typing);
             peers.insert(
                 contact.id.clone(),
                 Peer {
@@ -264,6 +275,7 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
                     shared_chats: beacon.running == Some(true),
                     managed_rooms: beacon.managed_rooms,
                     seen: Instant::now(),
+                    pending_typing,
                 },
             );
         }
@@ -301,17 +313,22 @@ fn connect(state: &Lanword, peer: &Peer) -> Result<Channel> {
     )
 }
 
-fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) -> Result<()> {
+fn notify(
+    app: &AppHandle,
+    state: &Lanword,
+    peer: &str,
+    author: Option<&str>,
+    file: bool,
+    text: &str,
+) -> Result<()> {
     let settings = state.store.lock().unwrap().settings()?;
-    if state.active.lock().unwrap().iter().any(|(label, id)| {
+    let focused = state.active.lock().unwrap().iter().any(|(label, id)| {
         id == peer
             && app
                 .get_webview_window(label)
                 .is_some_and(|window| window.is_focused().unwrap_or(false))
-    }) {
-        return Ok(());
-    }
-    if alerts::muted(state, peer) {
+    });
+    if (focused && peer != rooms::PUBLIC) || alerts::muted(state, peer) {
         return Ok(());
     }
     let sound = if file {
@@ -322,7 +339,7 @@ fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) 
         Sound::IncomingMessage
     };
     alerts::play(&settings, sound);
-    if !alerts::notifications(&settings) {
+    if focused || !alerts::notifications(&settings) {
         return Ok(());
     }
     let fa = matches!(settings.language, Language::Fa);
@@ -343,9 +360,35 @@ fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) 
     } else {
         text.chars().take(160).collect::<String>()
     };
+    let sender = match author {
+        Some(name) => name.to_owned(),
+        None => state
+            .store
+            .lock()
+            .unwrap()
+            .connection
+            .query_row(
+                "SELECT json_extract(profile, '$.name') FROM contacts WHERE id=?1",
+                [peer],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| "Lanword".into()),
+    };
+    let title = if peer == rooms::PUBLIC {
+        format!(
+            "{sender} · {}",
+            if fa {
+                "گفت‌وگوی عمومی"
+            } else {
+                "Public chat"
+            }
+        )
+    } else {
+        sender
+    };
     app.notification()
         .builder()
-        .title("Lanword")
+        .title(title)
         .body(body)
         .show()?;
     Ok(())
@@ -354,8 +397,7 @@ fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) 
 fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result<()> {
     let mut channel = Channel::connect(stream, &state.private, None)?;
     let peer = channel.peer.clone();
-    loop {
-        let packet = channel.packet()?;
+    while let Some(packet) = channel.next_packet()? {
         if !state.available() {
             return Ok(());
         }
@@ -363,6 +405,21 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
             Packet::Profile => channel.send(&Packet::Contact(state.profile(true)?.0))?,
             Packet::Contact(contact) if contact.id == peer && valid_contact(&contact) => {
                 state.store.lock().unwrap().contact(&contact)?;
+                channel.send(&Packet::Ack)?;
+            }
+            Packet::Typing(typing) => {
+                let changed = {
+                    // An authenticated connection can arrive before the first presence beacon.
+                    let mut indicators = state.typing.lock().unwrap();
+                    if typing {
+                        indicators.insert(peer.clone(), Instant::now()).is_none()
+                    } else {
+                        indicators.remove(&peer).is_some()
+                    }
+                };
+                if let Some(app) = app.filter(|_| changed) {
+                    let _ = app.emit("lanword-change", ());
+                }
                 channel.send(&Packet::Ack)?;
             }
             Packet::Message {
@@ -416,10 +473,20 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     }
                     inserted
                 };
+                if inserted {
+                    state.typing.lock().unwrap().remove(&peer);
+                }
                 channel.send(&Packet::Ack)?;
                 if let Some(app) = app.filter(|_| inserted) {
                     let _ = app.emit("lanword-change", ());
-                    let _ = notify(app, state, &peer, message.file.is_some(), &message.text);
+                    let _ = notify(
+                        app,
+                        state,
+                        &peer,
+                        None,
+                        message.file.is_some(),
+                        &message.text,
+                    );
                 }
             }
             Packet::RoomInvite(room) => {
@@ -447,18 +514,26 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                 channel.send(&Packet::Ack)?;
             }
             Packet::Shared {
+                file,
                 room,
                 id,
                 text,
                 author,
                 revision,
             } => {
-                let received = rooms::receive(state, &peer, &room, id, &author, &text, revision)?;
+                let received = rooms::receive(
+                    state,
+                    &peer,
+                    &room,
+                    id,
+                    &author,
+                    &text,
+                    revision,
+                    file.as_ref(),
+                )?;
                 if let Some(app) = app.filter(|_| matches!(received, rooms::Received::Inserted)) {
                     let _ = app.emit("lanword-change", ());
-                    if room != rooms::PUBLIC {
-                        let _ = notify(app, state, &room, false, &text);
-                    }
+                    let _ = notify(app, state, &room, Some(&author), file.is_some(), &text);
                 }
                 channel.send(&match received {
                     rooms::Received::WaitingForInvite => Packet::RoomUnavailable,
@@ -497,6 +572,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
             _ => return Err("unexpected packet".into()),
         }
     }
+    Ok(())
 }
 
 fn serve_file(state: &Lanword, channel: &mut Channel, id: uuid::Uuid, offset: u64) -> Result<()> {
@@ -510,7 +586,7 @@ fn serve_file(state: &Lanword, channel: &mut Channel, id: uuid::Uuid, offset: u6
             return Err("file offer not accepted".into());
         }
         (
-            store.file(&peer, id, true),
+            store.attachment_path(&peer, id, true)?,
             message.file.ok_or("file missing")?.size,
         )
     };
@@ -613,7 +689,15 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
         let store = state.store.lock().unwrap();
         (store.pending(id)?, store.controls(id, peer.managed_rooms)?)
     };
-    if pending.is_empty() && controls.is_empty() && !refresh {
+    // Typing hints are transient. Never persist or retry them with the message queue.
+    let typing = state
+        .peers
+        .lock()
+        .unwrap()
+        .get_mut(id)
+        .and_then(|peer| peer.pending_typing.take())
+        .filter(|(at, _)| at.elapsed() < Duration::from_secs(2));
+    if pending.is_empty() && controls.is_empty() && !refresh && typing.is_none() {
         return Ok(());
     }
     let mut channel = connect(state, peer)?;
@@ -654,6 +738,12 @@ fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
     for (seq, packet) in &controls[public..] {
         send_control(state, &mut channel, *seq, packet)?;
     }
+    if let Some((at, active)) = typing
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        channel.send(&Packet::Typing(active))?;
+        channel.ack()?;
+    }
     Ok(())
 }
 
@@ -665,7 +755,17 @@ fn send_control(state: &Lanword, channel: &mut Channel, seq: i64, packet: &Packe
     let removed = transaction.execute("DELETE FROM outbox WHERE seq=?1", [seq])?;
     match response {
         Packet::Ack => {}
-        Packet::RoomClosed if matches!(packet, Packet::Shared { .. }) => {}
+        Packet::RoomClosed if matches!(packet, Packet::Shared { .. }) => {
+            if let Packet::Shared {
+                room,
+                id,
+                file: Some(_),
+                ..
+            } = packet
+            {
+                transaction.execute("UPDATE messages SET transfer='cancelled' WHERE room=?1 AND peer=?2 AND id=?3 AND outgoing=1 AND transfer='offered'",params![room,channel.peer,id])?;
+            }
+        }
         Packet::RoomUnavailable if matches!(packet, Packet::Shared { .. }) => {
             if removed != 0 {
                 Store::queue(&transaction, &channel.peer, packet)?;
@@ -831,6 +931,38 @@ mod tests {
     }
 
     #[test]
+    fn typing_before_first_beacon_is_transient() {
+        let a = Scratch::new();
+        let b = Scratch::new();
+        let alice = node(&a, "Alice");
+        let bob = node(&b, "Bob");
+        let mut channel = local_channel(&alice, &bob, None).unwrap();
+        for active in [true, false, true] {
+            channel.send(&Packet::Typing(active)).unwrap();
+            channel.ack().unwrap();
+            assert_eq!(bob.typing.lock().unwrap().contains_key(&alice.id), active);
+        }
+        assert!(
+            bob.store
+                .lock()
+                .unwrap()
+                .timeline(&alice.id, 60)
+                .unwrap()
+                .is_empty()
+        );
+        channel
+            .send(&Packet::Message {
+                id: Uuid::new_v4(),
+                text: "Hello".into(),
+                file: None,
+                reply: None,
+            })
+            .unwrap();
+        channel.ack().unwrap();
+        assert!(bob.typing.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn history_cleanup_preserves_pending_messages_and_downloads() {
         let path = Scratch::new();
         let mut store = Store::open(path.0.clone()).unwrap();
@@ -885,6 +1017,7 @@ mod tests {
         };
         let id = Uuid::new_v4();
         let message = Packet::Shared {
+            file: None,
             room: room_id.clone(),
             id,
             text: "Room message".into(),
@@ -905,6 +1038,7 @@ mod tests {
         let mut outside = local_channel(&other, &member, None).unwrap();
         outside
             .send(&Packet::Shared {
+                file: None,
                 room: room_id.clone(),
                 id: Uuid::new_v4(),
                 text: "Other message".into(),
@@ -923,6 +1057,41 @@ mod tests {
         store.mark_read(&room_id, &[id]).unwrap();
         assert_eq!(store.timeline(&room_id, 60).unwrap()[0].delivery, "read");
         assert!(store.controls(&owner.id, true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn public_offer_is_private_until_accepted_and_waits_for_ack() {
+        let a = Scratch::new();
+        let b = Scratch::new();
+        let sender = node(&a, "Sender");
+        let receiver = node(&b, "Receiver");
+        let id = Uuid::new_v4();
+        let mut channel = local_channel(&sender, &receiver, None).unwrap();
+        let offer = Packet::Shared {
+            file: Some(Attachment {
+                name: "test.txt".into(),
+                size: 10,
+                mime: "text/plain".into(),
+            }),
+            room: rooms::PUBLIC.into(),
+            id,
+            text: "test.txt".into(),
+            author: "Sender".into(),
+            revision: 0,
+        };
+        for _ in 0..2 {
+            channel.send(&offer).unwrap();
+            channel.ack().unwrap();
+        }
+        let mut store = receiver.store.lock().unwrap();
+        let shared = store.timeline(rooms::PUBLIC, 60).unwrap();
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].transfer.as_deref(), Some("offered"));
+        assert!(store.timeline(&sender.id, 60).unwrap().is_empty());
+        store.decide(&sender.id, false, id, "accepted").unwrap();
+        assert!(store.downloads().unwrap().is_empty());
+        store.connection.execute("DELETE FROM outbox", []).unwrap();
+        assert_eq!(store.downloads().unwrap().len(), 1);
     }
 
     #[test]

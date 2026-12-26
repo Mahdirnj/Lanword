@@ -10,6 +10,10 @@ const presets = Object.values(import.meta.glob<string>("../../src-tauri/assets/a
   eager: true, import: "default", query: "?inline",
 }));
 
+export function TypingIndicator({ label }: { label: string }) {
+  return <span className="typing" role="status">{label}<span aria-hidden="true"><i /><i /><i /></span></span>;
+}
+
 export function GroupAvatar() {
   return <img className="shared-icon group-avatar" src={groupLogo} alt="" draggable={false} />;
 }

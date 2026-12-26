@@ -8,7 +8,7 @@ import {
 } from "@radix-ui/react-icons";
 import { PUBLIC_CHAT, type Conversation, type Message, type Settings } from "./types";
 import type { Strings } from "./strings";
-import { Empty, GroupAvatar, ProfileAvatar, ToolButton } from "./ui";
+import { Empty, GroupAvatar, ProfileAvatar, ToolButton, TypingIndicator } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
 
 type Action = (command: string, args?: Record<string, unknown>, notice?: string) => Promise<boolean>;
@@ -92,6 +92,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   const tooLong = new TextEncoder().encode(settings.preserveSpaces ? draft : draft.trim()).length > 16000;
   const latest = messages[messages.length - 1];
   const latestKey = latest ? `${latest.outgoing}-${latest.id}` : null;
+  const initialLast = useRef(latestKey);
   const [responding, setResponding] = useState<Message | null>(null);
   const [sending, setSending] = useState(false);
   const [attaching, setAttaching] = useState(false);
@@ -124,7 +125,6 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   }, [latestKey, openCount]);
 
   useEffect(() => {
-    if (shared) return;
     let disposed = false;
     let release: (() => void) | undefined;
     void getCurrentWebview().onDragDropEvent(event => {
@@ -139,7 +139,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       } else setDragging(event.payload.type === "over" || event.payload.type === "enter");
     }).then(unlisten => { if (disposed) unlisten(); else release = unlisten; }).catch(() => undefined);
     return () => { disposed = true; release?.(); };
-  }, [peer, action, shared]);
+  }, [peer, action]);
 
   useEffect(() => {
     const root = list.current;
@@ -169,8 +169,39 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     };
   }, [messages, peer, submitted]);
 
+  const lastTyping = useRef(0);
+  const idleTimer = useRef<number | undefined>(undefined);
+
+  function stopTyping() {
+    window.clearTimeout(idleTimer.current);
+    if (!lastTyping.current) return;
+    lastTyping.current = 0;
+    void invoke("set_typing", { peer, typing: false }).catch(() => undefined);
+  }
+
+  useEffect(() => {
+    window.addEventListener("blur", stopTyping);
+    return () => {
+      window.removeEventListener("blur", stopTyping);
+      stopTyping();
+    };
+  }, [peer]);
+
+  function updateDraft(value: string) {
+    onDraft(value);
+    if (shared) return;
+    if (!value.trim()) return stopTyping();
+    const now = Date.now();
+    if (now - lastTyping.current >= 1500) {
+      lastTyping.current = now;
+      void invoke("set_typing", { peer, typing: true }).catch(() => undefined);
+    }
+    window.clearTimeout(idleTimer.current);
+    idleTimer.current = window.setTimeout(stopTyping, 2400);
+  }
+
   async function attach() {
-    if (shared || attaching) return;
+    if (alone || attaching) return;
     setAttaching(true);
     try { await action("offer_file", { peer, path: null }); }
     finally { setAttaching(false); }
@@ -178,6 +209,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
 
   async function send() {
     if (!draft.trim() || sending || tooLong || alone) return;
+    stopTyping();
     setSending(true);
     try {
       const sent = shared ? await action("send_shared", { peer, text: draft }) :
@@ -197,7 +229,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         <div className="contact-name"><strong dir="auto">{title}</strong>
           {conversation?.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </div>
-        <small>{isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
+        <small>{conversation?.typing ? <TypingIndicator label={t.typing} /> : isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
           : shared ? conversation?.roomMembers != null && `${conversation.roomMembers.toLocaleString(settings.language)} ${t.members}`
           : <>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</>}</small>
       </div>
@@ -243,15 +275,15 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         const prior = messages[index - 1];
         const newDay = !prior || date.format(prior.time) !== label;
         const quote = message.reply ? messages.find(item => item.id === message.reply) : undefined;
-        return <div key={`${message.outgoing}-${message.id}`} className="message-entry" data-last={index === messages.length - 1}>
+        return <div key={`${message.outgoing}-${message.id}`} className="message-entry" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
           {newDay && <div className="day-label">{date.format(Date.now()) === label ? t.today : label}</div>}
           <div className="message-row" data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
             <article className="bubble" data-size={settings.messageSize} data-file={Boolean(message.file)}>
               {shared && !message.outgoing && message.author && <bdi className="message-author">{message.author}</bdi>}
               {quote && <blockquote dir="auto">{quote.text || quote.file?.name}</blockquote>}
-              {message.text && <p dir="auto">{message.text}</p>}
-              {message.file && <Attachment message={message} peer={peer} t={t} action={action} />}
+              {!message.file && message.text && <p dir="auto">{message.text}</p>}
+              {message.file && <Attachment message={message} peer={message.peer} t={t} action={action} />}
               <footer>{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
                 {!shared && message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
                   {message.delivery === "read" ? (
@@ -282,10 +314,10 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       </div>}
       {tooLong && <div className="inline-error" role="alert">{t.longMessage}</div>}
       {alone && <div className="public-alone" role="status">{t.noAvailable}</div>}
-      <div className="composer-row" data-shared={shared}>
-        {!shared && <ToolButton label={t.attach} disabled={attaching} onClick={attach}><img src="/art/folder.png" alt="" /></ToolButton>}
+      <div className="composer-row">
+        <ToolButton label={t.attach} disabled={attaching || alone} onClick={attach}><img src="/art/folder.png" alt="" /></ToolButton>
         <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
-          value={draft} readOnly={sending} onChange={event => onDraft(event.target.value)} onKeyDown={event => {
+          value={draft} readOnly={sending} onChange={event => updateDraft(event.target.value)} onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.ctrlKey && !event.altKey && !event.metaKey) {
               const key = event.shiftKey ? "Shift+" + event.code : event.code;
@@ -294,7 +326,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
                 if (!event.repeat) setEmojiOpen(true);
                 return;
               }
-              if (!shared && key === (settings.attachWithO ? "KeyO" : "Shift+KeyA")) {
+              if (key === (settings.attachWithO ? "KeyO" : "Shift+KeyA")) {
                 event.preventDefault();
                 if (!event.repeat) void attach();
                 return;
@@ -312,7 +344,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
               const start = textarea.current?.selectionStart ?? draft.length;
               const end = textarea.current?.selectionEnd ?? start;
               emojiCaret.current = start + emoji.length;
-              onDraft(draft.slice(0, start) + emoji + draft.slice(end));
+              updateDraft(draft.slice(0, start) + emoji + draft.slice(end));
             }}>{emoji}</button>)}</div>
           </Popover.Content>
         </Popover.Root>

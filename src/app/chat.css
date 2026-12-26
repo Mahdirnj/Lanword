@@ -85,7 +85,6 @@
   display: grid; grid-template-columns: var(--composer-control) minmax(0, 1fr) repeat(2, var(--composer-control));
   align-items: end; gap: 4px;
 }
-.composer-row[data-shared="true"] { grid-template-columns: minmax(0, 1fr) repeat(2, var(--composer-control)); }
 .composer textarea {
   display: block; min-width: 0; width: 100%; min-height: var(--composer-control); max-height: min(134px, 34vh);
   font-size: 14px; line-height: 22px; field-sizing: content; overflow-y: auto;
@@ -125,6 +124,10 @@
   .illustration img { width: 66px; height: 66px; }
   .empty { padding: 8px; }
 }
+@keyframes chat-in {
+  from { transform: translateY(4px); opacity: .84; }
+  to { transform: none; opacity: 1; }
+}
 @keyframes enter {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
@@ -138,7 +141,8 @@
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .directory, .settings-body, .chat-panel, .people-list, .onboarding-form, .reply-preview, .feedback { animation: enter 230ms var(--ease); }
+  .chat-panel { animation: chat-in 180ms var(--ease); }
+  .directory, .settings-body, .people-list, .onboarding-form, .reply-preview, .feedback { animation: enter 230ms var(--ease); }
   .illustration, .storage-view img { animation: icon-in 390ms var(--ease); }
   .message-entry[data-last="true"] .bubble { animation: message-in 215ms var(--ease); }
   .gear img, .composer-row img, .avatar-choice, .emoji-grid button { transition: transform 230ms var(--ease); }

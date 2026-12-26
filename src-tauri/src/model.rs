@@ -179,6 +179,7 @@ pub enum Packet {
         file: Option<Attachment>,
         reply: Option<Uuid>,
     },
+    Typing(bool),
     Read(Uuid),
     Decision {
         id: Uuid,
@@ -198,6 +199,8 @@ pub enum Packet {
         joined: u32,
     },
     Shared {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<Attachment>,
         room: String,
         id: Uuid,
         text: String,

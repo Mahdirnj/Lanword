@@ -263,6 +263,11 @@ fn publish(db: &Connection, before: &Room, after: &Room, local: &str) -> Result<
 
 fn prune_messages(db: &Connection, room: &Room, local: &str) -> Result<()> {
     db.execute(
+        "UPDATE messages SET transfer='cancelled' WHERE room=?1 AND transfer IN ('offered','accepted')
+         AND (?2=0 OR peer NOT IN (SELECT value FROM json_each(?3)))",
+        params![room.id,room.visible(local,departure(db,&room.id)?),serde_json::to_string(&room.members)?],
+    )?;
+    db.execute(
         "DELETE FROM outbox WHERE json_extract(packet,'$.Shared.room')=?1
          AND (?2=0 OR peer NOT IN (SELECT value FROM json_each(?3)))",
         params![
@@ -274,7 +279,12 @@ fn prune_messages(db: &Connection, room: &Room, local: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn send(state: &Lanword, room: String, text: &str) -> Result<()> {
+pub fn send(
+    state: &Lanword,
+    room: String,
+    text: &str,
+    offer: Option<(Uuid, Attachment)>,
+) -> Result<()> {
     let public_peers = if room == PUBLIC {
         Some(state.reachable_peers())
     } else {
@@ -303,10 +313,21 @@ pub fn send(state: &Lanword, room: String, text: &str) -> Result<()> {
     if room == PUBLIC && recipients.is_empty() {
         return Err("no public recipients".into());
     }
-    let id = Uuid::new_v4();
+    let (id, file) = match offer {
+        Some((id, file)) => (id, Some(file)),
+        None => (Uuid::new_v4(), None),
+    };
     let transaction = store.connection.transaction()?;
     append(&transaction, &room, id, true, &author, text)?;
+    if let Some(file) = &file {
+        // One local copy, independent authorization and progress for every recipient.
+        transfer(&transaction, &room, &room, id, true, file)?;
+        for peer in recipients.iter().filter(|id| **id != state.id) {
+            transfer(&transaction, &room, peer, id, true, file)?;
+        }
+    }
     let packet = Packet::Shared {
+        file,
         room,
         id,
         text: text.to_owned(),
@@ -317,6 +338,30 @@ pub fn send(state: &Lanword, room: String, text: &str) -> Result<()> {
         Store::queue(&transaction, peer, &packet)?;
     }
     transaction.commit()?;
+    Ok(())
+}
+
+fn transfer(
+    db: &Connection,
+    room: &str,
+    peer: &str,
+    id: Uuid,
+    outgoing: bool,
+    file: &Attachment,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO messages(id,peer,outgoing,text,time,delivery,file,transfer,room)
+         VALUES(?1,?2,?3,'',?4,'read',?5,?6,?7)",
+        params![
+            id,
+            peer,
+            outgoing,
+            now(),
+            serde_json::to_string(file)?,
+            if peer == room { "complete" } else { "offered" },
+            room
+        ],
+    )?;
     Ok(())
 }
 
@@ -335,12 +380,18 @@ pub fn receive(
     author: &str,
     text: &str,
     revision: u32,
+    file: Option<&Attachment>,
 ) -> Result<Received> {
     text_message(text, true)?;
+    if file.is_some_and(|f| {
+        f.name.is_empty() || f.name.len() > 512 || f.mime.len() > 100 || f.size > FILE_LIMIT
+    }) {
+        return Err("invalid shared file".into());
+    }
     if !valid_name(author) || author.trim().is_empty() {
         return Err("invalid sender name".into());
     }
-    let store = state.store.lock().unwrap();
+    let mut store = state.store.lock().unwrap();
     if room != PUBLIC {
         if !room.starts_with("room-") {
             return Err("invalid room".into());
@@ -361,13 +412,15 @@ pub fn receive(
             return Ok(Received::RoomClosed);
         }
     }
-    Ok(
-        if append(&store.connection, room, id, false, author, text)? {
-            Received::Inserted
-        } else {
-            Received::Duplicate
-        },
-    )
+    let tx = store.connection.transaction()?;
+    if !append(&tx, room, id, false, author, text)? {
+        return Ok(Received::Duplicate);
+    }
+    if let Some(file) = file {
+        transfer(&tx, room, peer, id, false, file)?;
+    }
+    tx.commit()?;
+    Ok(Received::Inserted)
 }
 
 fn append(
@@ -386,14 +439,18 @@ fn append(
 
 pub fn timeline(db: &Connection, room: &str, limit: u32) -> Result<Vec<Message>> {
     let mut statement = db.prepare(
-        "SELECT id,outgoing,author,text,time,read FROM shared_messages
-         WHERE room=?1 ORDER BY time DESC,rowid DESC LIMIT ?2",
+        "SELECT s.id,s.outgoing,s.author,s.text,s.time,s.read,m.peer,m.file,m.transfer,m.progress
+         FROM shared_messages s LEFT JOIN messages m
+         ON m.room=s.room AND m.id=s.id AND m.outgoing=s.outgoing AND (s.outgoing=0 OR m.peer=s.room)
+         WHERE s.room=?1 ORDER BY s.time DESC,s.rowid DESC LIMIT ?2",
     )?;
     let mut result = statement
         .query_map(params![room, limit], |row| {
             Ok(Message {
                 id: row.get(0)?,
-                peer: room.to_owned(),
+                peer: row
+                    .get::<_, Option<String>>(6)?
+                    .unwrap_or_else(|| room.to_owned()),
                 outgoing: row.get(1)?,
                 author: Some(row.get(2)?),
                 text: row.get(3)?,
@@ -404,9 +461,20 @@ pub fn timeline(db: &Connection, room: &str, limit: u32) -> Result<Vec<Message>>
                     "delivered"
                 }
                 .into(),
-                file: None,
-                transfer: None,
-                progress: 0,
+                file: row
+                    .get::<_, Option<String>>(7)?
+                    .map(|s| {
+                        serde_json::from_str(&s).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                7,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })
+                    })
+                    .transpose()?,
+                transfer: row.get(8)?,
+                progress: row.get::<_, Option<u64>>(9)?.unwrap_or_default(),
                 reply: None,
             })
         })?

@@ -88,6 +88,10 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS shared_timeline ON shared_messages(room, time);
         ")?;
+        if connection.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='room')", [], |row| row.get::<_,bool>(0))? {
+            connection.execute_batch("ALTER TABLE messages ADD COLUMN room TEXT")?;
+        }
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS shared_transfer ON messages(room,id,outgoing) WHERE room IS NOT NULL")?;
         let default_download_directory = root.join("Downloads");
         Ok(Self {
             connection,
@@ -166,7 +170,7 @@ impl Store {
             return rooms::timeline(&self.connection, peer, limit);
         }
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {MESSAGE_FIELDS} FROM messages WHERE peer=?1 ORDER BY time DESC,rowid DESC LIMIT ?2"
+            "SELECT {MESSAGE_FIELDS} FROM messages WHERE room IS NULL AND peer=?1 ORDER BY time DESC,rowid DESC LIMIT ?2"
         ))?;
         let mut result = statement
             .query_map(params![peer, limit], message)?
@@ -187,7 +191,11 @@ impl Store {
 
     pub fn downloads(&self) -> Result<Vec<Message>> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {MESSAGE_FIELDS} FROM messages WHERE outgoing=0 AND transfer='accepted' ORDER BY time"
+            "SELECT {MESSAGE_FIELDS} FROM messages WHERE outgoing=0 AND transfer='accepted'
+             AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.peer=messages.peer
+               AND json_extract(o.packet,'$.Decision.status')='accepted'
+               AND upper(replace(json_extract(o.packet,'$.Decision.id'),'-',''))=hex(messages.id))
+             ORDER BY time"
         ))?;
         Ok(statement
             .query_map([], message)?
@@ -320,7 +328,14 @@ impl Store {
                 return Err("received file is unavailable".into());
             }
         }
-        Ok(self.file(peer, id, outgoing))
+        if outgoing {
+            let room: Option<String> = self.connection.query_row(
+                "SELECT room FROM messages WHERE peer=?1 AND outgoing=1 AND id=?2",
+                params![peer,id], |row| row.get(0),
+            )?;
+            return Ok(self.file(room.as_deref().unwrap_or(peer), id, true));
+        }
+        Ok(self.file(peer, id, false))
     }
 
     pub fn finish_download(&mut self, message: &Message, partial: &Path) -> Result<()> {
@@ -363,9 +378,18 @@ impl Store {
     pub fn clear_history(&mut self, transfers: bool) -> Result<usize> {
         let tx = self.connection.transaction()?;
         let count = if transfers {
+            tx.execute(
+                "DELETE FROM shared_messages WHERE EXISTS (
+                    SELECT 1 FROM messages m WHERE m.room=shared_messages.room AND m.id=shared_messages.id
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM messages m WHERE m.room=shared_messages.room AND m.id=shared_messages.id
+                    AND m.transfer IN ('offered','accepted')
+                )", [],
+            )?;
             let removed = tx.execute(
                 "DELETE FROM messages WHERE file IS NOT NULL
-                 AND transfer IN ('complete','cancelled','rejected')",
+                 AND transfer IN ('complete','cancelled','rejected')
+                 AND (room IS NULL OR NOT EXISTS (SELECT 1 FROM shared_messages s WHERE s.room=messages.room AND s.id=messages.id))",
                 [],
             )?;
             tx.execute(
@@ -382,7 +406,7 @@ impl Store {
                 [],
             )?;
             let shared = tx.execute(
-                "DELETE FROM shared_messages WHERE read=1 AND
+                "DELETE FROM shared_messages WHERE read=1 AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.room=shared_messages.room AND m.id=shared_messages.id) AND
                  (outgoing=0 OR hex(id) NOT IN (
                     SELECT upper(replace(json_extract(packet,'$.Shared.id'),'-','')) FROM outbox
                     WHERE json_extract(packet,'$.Shared.id') IS NOT NULL

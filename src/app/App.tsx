@@ -82,13 +82,24 @@ export default function App() {
     }
   }, [refresh]);
 
-  const select = useCallback((id: string | null) => {
-    if (id !== null) setChatOpenCount(count => count + 1);
+  const selection = useRef(0);
+  const select = useCallback(async (id: string | null) => {
+    const ticket = ++selection.current;
     if (position.current.peer === id) {
-      if (id !== null) void refresh();
+      if (id !== null) {
+        setChatOpenCount(count => count + 1);
+        void refresh();
+      }
       return;
     }
-    setPeer(id); setLoadedPeer(null); setMessages([]); setLimit(60);
+    // Swap the conversation and its first page together, even on rapid tab switches.
+    try {
+      const timeline = id ? await invoke<Message[]>("timeline", { peer: id, limit: 60 }) : [];
+      if (ticket !== selection.current) return;
+      setPeer(id); setLoadedPeer(id); setMessages(timeline); setLimit(60);
+    } catch (reason) {
+      if (ticket === selection.current) setError(String(reason));
+    }
   }, [refresh]);
 
   useEffect(() => {
