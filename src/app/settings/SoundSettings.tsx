@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { IconButton, Switch } from "@radix-ui/themes";
+import { FileIcon, PlayIcon, ResetIcon, SpeakerLoudIcon } from "@radix-ui/react-icons";
+import { soundEvents, type Settings, type SoundEvent } from "../types";
+import type { Strings } from "../strings";
+
+export function SoundSettings({ sounds, change, t }: {
+  sounds: Settings["sounds"]; change: (sounds: Settings["sounds"]) => void; t: Strings;
+}) {
+  const [error, setError] = useState("");
+  const [choosing, setChoosing] = useState<SoundEvent>();
+  const [previewing, setPreviewing] = useState<SoundEvent>();
+
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  async function preview(sound: SoundEvent) {
+    setError("");
+    window.clearTimeout(timer.current);
+    try {
+      const ms = await invoke<number>("preview_sound", { sound, path: sounds.custom[sound] ?? null });
+      setPreviewing(sound);
+      timer.current = window.setTimeout(() => setPreviewing(undefined), ms);
+    } catch {
+      setPreviewing(undefined);
+      setError(t.soundError);
+    }
+  }
+
+  function assign(sound: SoundEvent, path?: string) {
+    const custom = { ...sounds.custom };
+    if (path) custom[sound] = path;
+    else delete custom[sound];
+    change({ ...sounds, custom });
+    setError("");
+  }
+
+  async function choose(sound: SoundEvent) {
+    setChoosing(sound);
+    try {
+      const path = await invoke<string | null>("choose_sound");
+      if (path) assign(sound, path);
+    } catch {
+      setError(t.wavError);
+    } finally {
+      setChoosing(undefined);
+    }
+  }
+
+  return <section className="sound-events" aria-label={t.soundEvents}>
+    <h3>{t.soundEvents}</h3>
+    {soundEvents.map(sound => {
+      const label = t.soundLabels[sound];
+      const path = sounds.custom[sound];
+      const active = previewing === sound;
+      return <div key={sound} className="sound-row">
+        <IconButton type="button" className="sound-preview" radius="full" variant={active ? "solid" : "soft"}
+          title={t.previewSound} aria-label={t.previewSound + " · " + label}
+          onClick={() => void preview(sound)}>
+          {active ? <SpeakerLoudIcon /> : <PlayIcon />}
+        </IconButton>
+        <div className="sound-name">
+          <label htmlFor={sound}>{label}</label>
+          {path && <small dir="auto" title={path}>{path.split(/[\\/]/).pop()}</small>}
+        </div>
+        {path && <IconButton type="button" variant="ghost" title={t.restoreDefault} aria-label={t.restoreDefault + " · " + label}
+          onClick={() => assign(sound)}><ResetIcon /></IconButton>}
+        <IconButton type="button" variant="ghost" title={t.customWav} aria-label={t.customWav + " · " + label}
+          loading={choosing === sound} onClick={() => void choose(sound)}><FileIcon /></IconButton>
+        <Switch id={sound} size="1" disabled={!sounds.enabled} checked={sounds.events.includes(sound)}
+            onCheckedChange={enabled => change({ ...sounds, events: enabled
+              ? [...sounds.events, sound] : sounds.events.filter(item => item !== sound) })} />
+      </div>;
+    })}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+  </section>;
+}

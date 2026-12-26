@@ -4,11 +4,11 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertDialog, Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
 import {
   ArrowLeftIcon, ArrowDownIcon, ArrowTopLeftIcon, CheckIcon, ClockIcon, DotsHorizontalIcon,
-  ChatBubbleIcon, EyeOpenIcon, FileIcon, GlobeIcon, PaperPlaneIcon, Cross2Icon, SpeakerOffIcon,
+  EyeOpenIcon, FileIcon, GlobeIcon, PaperPlaneIcon, Cross2Icon, SpeakerOffIcon,
 } from "@radix-ui/react-icons";
 import { PUBLIC_CHAT, type Conversation, type Message, type Settings } from "./types";
 import type { Strings } from "./strings";
-import { Empty, ProfileAvatar, ToolButton } from "./ui";
+import { Empty, GroupAvatar, ProfileAvatar, ToolButton } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
 
 type Action = (command: string, args?: Record<string, unknown>, notice?: string) => Promise<boolean>;
@@ -89,7 +89,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   const textarea = useRef<HTMLTextAreaElement>(null);
   const emojiCaret = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
-  const tooLong = new TextEncoder().encode(draft.trim()).length > 16000;
+  const tooLong = new TextEncoder().encode(settings.preserveSpaces ? draft : draft.trim()).length > 16000;
   const latest = messages[messages.length - 1];
   const latestKey = latest ? `${latest.outgoing}-${latest.id}` : null;
   const [responding, setResponding] = useState<Message | null>(null);
@@ -103,7 +103,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   const [managing, setManaging] = useState(false);
   const [manageError, setManageError] = useState(false);
   const date = new Intl.DateTimeFormat(settings.language, { dateStyle: "medium" });
-  const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short" });
+  const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short", dateStyle: settings.showDate ? "short" : undefined });
   const presence = conversation?.presence ?? "offline";
   const person = conversation?.contact;
   const isPublic = peer === PUBLIC_CHAT;
@@ -169,6 +169,13 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     };
   }, [messages, peer, submitted]);
 
+  async function attach() {
+    if (shared || attaching) return;
+    setAttaching(true);
+    try { await action("offer_file", { peer, path: null }); }
+    finally { setAttaching(false); }
+  }
+
   async function send() {
     if (!draft.trim() || sending || tooLong || alone) return;
     setSending(true);
@@ -184,7 +191,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   return <section className="chat-panel" aria-label={title}>
     <header className="chat-header">
       {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
-      {shared ? <span className="shared-icon" aria-hidden="true">{isPublic ? <GlobeIcon /> : <ChatBubbleIcon />}</span>
+      {isPublic ? <span className="shared-icon" aria-hidden="true"><GlobeIcon /></span> : shared ? <GroupAvatar />
         : person && <ProfileAvatar person={person} presence={presence} />}
       <div className="chat-person">
         <div className="contact-name"><strong dir="auto">{title}</strong>
@@ -196,7 +203,14 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       </div>
       {conversation && <DropdownMenu.Root>
         <DropdownMenu.Trigger><ToolButton label={t.info}><DotsHorizontalIcon /></ToolButton></DropdownMenu.Trigger>
-        <DropdownMenu.Content>
+        <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={10}>
+          {!shared && person && (person.personal.firstName || person.personal.lastName || person.personal.about) && <>
+            <div className="contact-details">
+              <strong dir="auto">{[person.personal.firstName, person.personal.lastName].filter(Boolean).join(" ")}</strong>
+              <div dir="auto">{person.personal.about}</div>
+            </div>
+            <DropdownMenu.Separator />
+          </>}
           <DropdownMenu.Item onSelect={() => void action("preference", { peer, pinned: !conversation.pinned, muted: conversation.muted })}>
             {conversation.pinned ? t.unpin : t.pin}
           </DropdownMenu.Item>
@@ -233,12 +247,12 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
           {newDay && <div className="day-label">{date.format(Date.now()) === label ? t.today : label}</div>}
           <div className="message-row" data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
-            <article className="bubble" data-file={Boolean(message.file)}>
+            <article className="bubble" data-size={settings.messageSize} data-file={Boolean(message.file)}>
               {shared && !message.outgoing && message.author && <bdi className="message-author">{message.author}</bdi>}
               {quote && <blockquote dir="auto">{quote.text || quote.file?.name}</blockquote>}
               {message.text && <p dir="auto">{message.text}</p>}
               {message.file && <Attachment message={message} peer={peer} t={t} action={action} />}
-              <footer><time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>
+              <footer>{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
                 {!shared && message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
                   {message.delivery === "read" ? (
                     <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"
@@ -259,7 +273,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     {showJump && <div className="jump">
       <ToolButton label={t.jump} onClick={() => list.current?.scrollTo({
         top: 0,
-        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        behavior: settings.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       })}><ArrowDownIcon /></ToolButton>
     </div>}
     <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }}>
@@ -269,13 +283,24 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       {tooLong && <div className="inline-error" role="alert">{t.longMessage}</div>}
       {alone && <div className="public-alone" role="status">{t.noAvailable}</div>}
       <div className="composer-row" data-shared={shared}>
-        {!shared && <ToolButton label={t.attach} disabled={attaching} onClick={async () => {
-          setAttaching(true);
-          try { await action("offer_file", { peer, path: null }); } finally { setAttaching(false); }
-        }}><img src="/art/folder.png" alt="" /></ToolButton>}
+        {!shared && <ToolButton label={t.attach} disabled={attaching} onClick={attach}><img src="/art/folder.png" alt="" /></ToolButton>}
         <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
           value={draft} readOnly={sending} onChange={event => onDraft(event.target.value)} onKeyDown={event => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.ctrlKey && !event.altKey && !event.metaKey) {
+              const key = event.shiftKey ? "Shift+" + event.code : event.code;
+              if (key === (settings.emojiWithPeriod ? "Period" : "Shift+KeyE")) {
+                event.preventDefault();
+                if (!event.repeat) setEmojiOpen(true);
+                return;
+              }
+              if (!shared && key === (settings.attachWithO ? "KeyO" : "Shift+KeyA")) {
+                event.preventDefault();
+                if (!event.repeat) void attach();
+                return;
+              }
+            }
+            if (event.key === "Enter" && !event.shiftKey && (!settings.ctrlEnter || event.ctrlKey)) {
               event.preventDefault();
               void send();
             }

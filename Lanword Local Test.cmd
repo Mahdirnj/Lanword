@@ -6,7 +6,7 @@ if not exist "%LANWORD_TEST_EXE%" (
     pause
     exit /b 1
 )
-set "LANWORD_TEST_DATA=%LOCALAPPDATA%\com.mahdi-pc.lan-messenger\local-test"
+set "LANWORD_TEST_DATA=%LOCALAPPDATA%\com.mahdi-pc.lanword\local-test"
 set "WEBVIEW2_USER_DATA_FOLDER=%LANWORD_TEST_DATA%\Test A\webview"
 start "Lanword - Test A" "%LANWORD_TEST_EXE%" --local-test-a
 set "WEBVIEW2_USER_DATA_FOLDER=%LANWORD_TEST_DATA%\Test B\webview"

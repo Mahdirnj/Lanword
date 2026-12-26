@@ -31,7 +31,7 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
 }) {
   const [photoError, setPhotoError] = useState(false);
   const [uploading, setUploading] = useState(false);
-  return <>
+  return <div className="profile-editor">
     <div className="portrait">
       <ProfileAvatar person={{ ...value, name: value.name || username }} />
       <label className="upload-button" title={t.choosePhoto}>
@@ -50,8 +50,6 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
     {photoError && <p className="inline-error" role="alert">{t.avatarError}</p>}
     {welcome && <div className="welcome-copy"><h1>{t.welcome}</h1><p>{t.welcomeBody}</p></div>}
     <div className="profile-controls">
-      <div className="avatar-label">{t.avatar}</div>
-      <AvatarChoices value={{ ...value, name: value.name || username }} onChange={avatar => { patch({ avatar, photo: null }); setPhotoError(false); }} />
       <label className="input-label">{t.displayName}
         <TextField.Root className="name-field" size="3" placeholder={t.nameHint} required maxLength={60}
           value={value.name} dir="auto" onChange={event => patch({ name: event.target.value })}>
@@ -60,7 +58,9 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
       </label>
       <div className="windows-user"><LaptopIcon />{t.windowsUser}<bdi title={username}>{username}</bdi></div>
     </div>
-  </>;
+    <AvatarChoices value={{ ...value, name: value.name || username }}
+      onChange={(avatar, photo) => { patch({ avatar, photo }); setPhotoError(false); }} />
+  </div>;
 }
 
 export function LanguageSelect({ language, onChange, label }: {
@@ -70,7 +70,7 @@ export function LanguageSelect({ language, onChange, label }: {
     <Select.Trigger className="language" aria-label={label} variant="ghost">
       <GlobeIcon />{language === "en" ? "English" : "فارسی"}
     </Select.Trigger>
-    <Select.Content><Select.Item value="en">English</Select.Item><Select.Item value="fa">فارسی</Select.Item></Select.Content>
+    <Select.Content position="popper" sideOffset={5} align="end"><Select.Item value="en">English</Select.Item><Select.Item value="fa">فارسی</Select.Item></Select.Content>
   </Select.Root>;
 }
 

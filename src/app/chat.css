@@ -23,6 +23,11 @@
   border-end-start-radius: 15px; border-end-end-radius: 5px;
   background: var(--mine); color: white; --caption: #e0e5ff;
 }
+.contact-details { max-width: 230px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.contact-details div { color: var(--muted); }
+.bubble footer:empty { display: none; }
+.bubble[data-size="small"] p { font-size: 13px; }
+.bubble[data-size="large"] p { font-size: 18px; }
 .bubble p { white-space: pre-wrap; font-size: 15px; margin: 0; line-height: 1.55; }
 .message-author { display: block; color: var(--accent-text); font-size: 12px; font-weight: 650; margin-block-end: 2px; }
 .bubble footer { display: flex; align-items: center; justify-content: end; gap: 5px; margin-top: 3px; color: var(--caption); font-size: 11px; }

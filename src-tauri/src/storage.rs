@@ -360,6 +360,41 @@ impl Store {
         self.decide(peer, false, id, "complete")
     }
 
+    pub fn clear_history(&mut self, transfers: bool) -> Result<usize> {
+        let tx = self.connection.transaction()?;
+        let count = if transfers {
+            let removed = tx.execute(
+                "DELETE FROM messages WHERE file IS NOT NULL
+                 AND transfer IN ('complete','cancelled','rejected')",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM received_files WHERE NOT EXISTS (
+                 SELECT 1 FROM messages m WHERE m.peer=received_files.peer
+                 AND m.id=received_files.id AND m.outgoing=0)",
+                [],
+            )?;
+            removed
+        } else {
+            let direct = tx.execute(
+                "DELETE FROM messages WHERE file IS NULL AND
+                 (delivery='read' OR (outgoing=1 AND delivery='delivered'))",
+                [],
+            )?;
+            let shared = tx.execute(
+                "DELETE FROM shared_messages WHERE read=1 AND
+                 (outgoing=0 OR hex(id) NOT IN (
+                    SELECT upper(replace(json_extract(packet,'$.Shared.id'),'-','')) FROM outbox
+                    WHERE json_extract(packet,'$.Shared.id') IS NOT NULL
+                 ))",
+                [],
+            )?;
+            direct + shared
+        };
+        tx.commit()?;
+        Ok(count)
+    }
+
     pub fn backup(&self, destination: &Path) -> Result<()> {
         fs::create_dir(destination)?;
         let mut database = Connection::open(destination.join("lanword.sqlite3"))?;

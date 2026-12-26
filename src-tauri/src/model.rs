@@ -4,6 +4,24 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkSettings {
+    pub udp: u16,
+    pub tcp: u16,
+    pub timeout_ms: u32,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            udp: 47382,
+            tcp: 47383,
+            timeout_ms: 900,
+        }
+    }
+}
+
 pub const TEXT_LIMIT: usize = 16_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -19,6 +37,25 @@ pub enum Presence {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub network: NetworkSettings,
+    pub sounds: crate::alerts::Sounds,
+    pub status_alerts: bool,
+    pub notify_when_busy: bool,
+    pub sound_when_busy: bool,
+    pub auto_receive: bool,
+    pub personal: Personal,
+    pub hide_time: bool,
+    pub show_date: bool,
+    pub preserve_spaces: bool,
+    pub message_size: MessageSize,
+    pub ctrl_enter: bool,
+    pub search_with_f: bool,
+    pub emoji_with_period: bool,
+    pub attach_with_o: bool,
+    pub compact_list: bool,
+    pub hide_previews: bool,
+    pub reduce_motion: bool,
+    pub accent: Accent,
     pub name: String,
     pub avatar: u8,
     pub photo: Option<String>,
@@ -47,6 +84,16 @@ pub enum Language {
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Indigo,
+    Teal,
+    Violet,
+    Blue,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Theme {
     #[default]
     System,
@@ -63,8 +110,35 @@ pub enum Layout {
     Main,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Personal {
+    pub first_name: String,
+    pub last_name: String,
+    pub about: String,
+}
+
+impl Personal {
+    pub fn valid(&self) -> bool {
+        self.first_name.chars().count() <= 40
+            && self.last_name.chars().count() <= 40
+            && self.about.chars().count() <= 160
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
+    #[serde(default)]
+    pub personal: Personal,
     pub id: String,
     pub name: String,
     pub username: String,
@@ -136,9 +210,10 @@ pub enum Packet {
     Ack,
 }
 
-pub fn text_message(text: &str) -> Result<&str> {
-    let text = text.trim();
-    if text.is_empty() || text.len() > TEXT_LIMIT || serde_json::to_vec(text)?.len() > 60_000 {
+pub fn text_message(text: &str, preserve_spaces: bool) -> Result<&str> {
+    let text = if preserve_spaces { text } else { text.trim() };
+    if text.trim().is_empty() || text.len() > TEXT_LIMIT || serde_json::to_vec(text)?.len() > 60_000
+    {
         return Err("invalid message length".into());
     }
     Ok(text)

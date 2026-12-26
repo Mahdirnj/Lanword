@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
-import { Brand, Empty, ProfileAvatar, ToolButton } from "./ui";
+import { Brand, Empty, GroupAvatar, ProfileAvatar, ToolButton } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
 import type { Strings } from "./strings";
 import { PUBLIC_CHAT, type Conversation, type Presence, type Snapshot } from "./types";
@@ -28,32 +28,34 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   const items = contacts.filter(item => {
     if (filter === "unreadFilter" && !item.unread) return false;
     if (filter === "pinned" && !item.pinned) return false;
-    return [item.contact.name || t.chatRoom, item.contact.username, item.last].some(text => text?.toLocaleLowerCase().includes(search));
+    return [item.contact.name || t.chatRoom, item.contact.username, Object.values(item.contact.personal).join(' '), item.last].some(text => text?.toLocaleLowerCase().includes(search));
   }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.time ?? 0) - (a.time ?? 0) ||
     a.contact.name.localeCompare(b.contact.name, settings.language));
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
-      if (event.ctrlKey && event.code === "KeyK" && !document.querySelector('[role="dialog"]')) {
+      const key = settings.searchWithF ? "KeyF" : "KeyK";
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && event.code === key
+        && !document.querySelector('[role="dialog"]')) {
         event.preventDefault();
         input.current?.select();
       }
     }
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
-  }, []);
+  }, [settings.searchWithF]);
 
   function row(item: Conversation) {
     const contact = item.contact;
     const room = item.roomMembers != null;
     return <button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
-      {room ? <span className="shared-icon" aria-hidden="true"><ChatBubbleIcon /></span> :
+      {room ? <GroupAvatar /> :
         <ProfileAvatar person={contact} presence={item.presence} />}
       <span className="person-copy">
         <span className="contact-name"><strong><bdi>{contact.name || t.chatRoom}</bdi></strong>
           {item.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </span>
-        <small>{item.last || item.lastFile
+        <small>{!settings.hidePreviews && (item.last || item.lastFile)
           ? <bdi>{item.last || t.file}</bdi> : room ? `${item.roomMembers?.toLocaleString(settings.language)} ${t.members}`
           : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
       </span>
@@ -69,7 +71,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
     </button>;
   }
 
-  return <main className="directory">
+  return <main className="directory" data-compact={settings.compactList}>
     <header className="appbar">
       <Brand />
       <ToolButton className="gear" label={t.settings} onClick={onSettings}>
@@ -85,7 +87,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
         }}>
         <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>
         <TextField.Slot>{query ? <ToolButton label={t.clear} onClick={() => { onQuery(""); input.current?.focus(); }}><Cross2Icon /></ToolButton>
-          : <kbd dir="ltr">Ctrl K</kbd>}</TextField.Slot>
+          : <kbd dir="ltr">Ctrl {settings.searchWithF ? "F" : "K"}</kbd>}</TextField.Slot>
       </TextField.Root>
       <div className="directory-toolbar">
         <div className="filters" role="group" aria-label={t.chats}>
@@ -143,7 +145,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
         <DropdownMenu.Trigger><Button variant="ghost" color="gray" size="2" className="presence-menu">
           <span className="status-dot" data-status={settings.presence} /> {t[settings.presence]} <ChevronDownIcon />
         </Button></DropdownMenu.Trigger>
-        <DropdownMenu.Content>
+        <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={10}>
           <DropdownMenu.RadioGroup value={settings.presence} onValueChange={value => onPresence(value as Presence)}>
             {statuses.map(status => <DropdownMenu.RadioItem key={status} value={status}>
               <span className="status-dot" data-status={status} /> {t[status]}

@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    lan_messenger_lib::run()
+    lanword_lib::run()
 }

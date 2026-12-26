@@ -24,8 +24,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
-const DISCOVERY_PORT: u16 = 47382;
-const CHAT_PORT: u16 = 47383;
+use crate::alerts::{self, Sound};
 const VERSION: &str = "Lanword/1";
 const EXPIRY: Duration = Duration::from_secs(8);
 
@@ -52,6 +51,7 @@ pub struct Peer {
 }
 
 pub struct Lanword {
+    pub network: NetworkSettings,
     pub local_test: Option<LocalTest>,
     pub store: Mutex<Store>,
     pub peers: Mutex<HashMap<String, Peer>>,
@@ -76,7 +76,13 @@ impl Lanword {
                 key
             }
         };
+        let mut network = store.settings()?.network;
+        if let Some(test) = local_test {
+            network.udp = test.udp().port();
+            network.tcp = test.tcp().port();
+        }
         Ok(Self {
+            network,
             local_test,
             store: Mutex::new(store),
             peers: Mutex::new(HashMap::new()),
@@ -92,6 +98,11 @@ impl Lanword {
     fn profile(&self, photo: bool) -> Result<(Contact, Settings)> {
         let settings = self.store.lock().unwrap().settings()?;
         let contact = Contact {
+            personal: if photo {
+                settings.personal.clone()
+            } else {
+                Personal::default()
+            },
             id: self.id.clone(),
             name: settings.name.clone(),
             username: self.username.clone(),
@@ -190,7 +201,7 @@ fn discover(state: &Lanword, socket: UdpSocket, port: u16) -> Result<()> {
                         (interface.broadcast, UdpSocket::bind((interface.ip, 0)))
                     {
                         let _ = sender.set_broadcast(true);
-                        let _ = sender.send_to(&frame, (broadcast, DISCOVERY_PORT));
+                        let _ = sender.send_to(&frame, (broadcast, state.network.udp));
                     }
                 }
             }
@@ -263,6 +274,7 @@ fn valid_contact(contact: &Contact) -> bool {
     !contact.name.trim().is_empty()
         && contact.name.len() <= 240
         && contact.username.len() <= 512
+        && contact.personal.valid()
         && contact.avatar < 6
         && contact.photo.as_ref().is_none_or(|photo| {
             photo.len() <= 32_000 && photo.starts_with("data:image/jpeg;base64,")
@@ -280,7 +292,10 @@ fn connect(state: &Lanword, peer: &Peer) -> Result<Channel> {
         return Err("peer unavailable".into());
     }
     Channel::connect(
-        TcpStream::connect_timeout(&peer.address, Duration::from_millis(900))?,
+        TcpStream::connect_timeout(
+            &peer.address,
+            Duration::from_millis(state.network.timeout_ms.into()),
+        )?,
         &state.private,
         Some(&peer.contact.id),
     )
@@ -288,23 +303,26 @@ fn connect(state: &Lanword, peer: &Peer) -> Result<Channel> {
 
 fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) -> Result<()> {
     let settings = state.store.lock().unwrap().settings()?;
-    if settings.disable_notifications
-        || settings.presence == Presence::Busy
-        || state.active.lock().unwrap().iter().any(|(label, id)| {
-            id == peer
-                && app
-                    .get_webview_window(label)
-                    .is_some_and(|window| window.is_focused().unwrap_or(false))
-        })
-    {
+    if state.active.lock().unwrap().iter().any(|(label, id)| {
+        id == peer
+            && app
+                .get_webview_window(label)
+                .is_some_and(|window| window.is_focused().unwrap_or(false))
+    }) {
         return Ok(());
     }
-    let muted: bool = state.store.lock().unwrap().connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM preferences WHERE peer=?1 AND muted=1)",
-        [peer],
-        |r| r.get(0),
-    )?;
-    if muted {
+    if alerts::muted(state, peer) {
+        return Ok(());
+    }
+    let sound = if file {
+        Sound::IncomingFile
+    } else if peer == rooms::PUBLIC {
+        Sound::PublicMessage
+    } else {
+        Sound::IncomingMessage
+    };
+    alerts::play(&settings, sound);
+    if !alerts::notifications(&settings) {
         return Ok(());
     }
     let fa = matches!(settings.language, Language::Fa);
@@ -378,14 +396,25 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     author: None,
                 };
                 let inserted = {
-                    let store = state.store.lock().unwrap();
+                    let mut store = state.store.lock().unwrap();
                     if let Some(contact) = state.peers.lock().unwrap().get(&peer) {
                         store.connection.execute(
                             "INSERT OR IGNORE INTO contacts VALUES(?1,?2)",
                             params![peer, serde_json::to_string(&contact.contact)?],
                         )?;
                     }
-                    store.insert(&message)?
+                    let inserted = store.insert(&message)?;
+                    if inserted
+                        && message
+                            .file
+                            .as_ref()
+                            .is_some_and(|file| file.size <= 10 * 1024 * 1024)
+                        && store.settings()?.auto_receive
+                    {
+                        // A missing destination leaves the offer available for manual acceptance.
+                        let _ = store.decide(&peer, false, id, "accepted");
+                    }
+                    inserted
                 };
                 channel.send(&Packet::Ack)?;
                 if let Some(app) = app.filter(|_| inserted) {
@@ -455,10 +484,13 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     (_, "cancelled") => "transfer IN ('offered','accepted')",
                     _ => return Err("invalid decision".into()),
                 };
-                state.store.lock().unwrap().connection.execute(
+                let changed = state.store.lock().unwrap().connection.execute(
                     &format!("UPDATE messages SET transfer=?1 WHERE peer=?2 AND id=?3 AND outgoing=?4 AND {prior}"),
                     params![status, peer, id, outgoing],
                 )?;
+                if changed == 1 && status == "complete" {
+                    alerts::completed(state, &peer);
+                }
                 channel.send(&Packet::Ack)?;
             }
             Packet::Download { id, offset } => return serve_file(state, &mut channel, id, offset),
@@ -647,14 +679,13 @@ fn send_control(state: &Lanword, channel: &mut Channel, seq: i64, packet: &Packe
 
 pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
     let socket = UdpSocket::bind(state.local_test.map_or(
-        (Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT).into(),
+        (Ipv4Addr::UNSPECIFIED, state.network.udp).into(),
         LocalTest::udp,
     ))?;
-    let listener = TcpListener::bind(
-        state
-            .local_test
-            .map_or((Ipv4Addr::UNSPECIFIED, CHAT_PORT).into(), LocalTest::tcp),
-    )?;
+    let listener = TcpListener::bind(state.local_test.map_or(
+        (Ipv4Addr::UNSPECIFIED, state.network.tcp).into(),
+        LocalTest::tcp,
+    ))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let discovery = state.clone();
@@ -663,6 +694,7 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
             *discovery.network_error.lock().unwrap() = Some(error.to_string());
         }
     });
+    let status_app = app.clone();
     let incoming = state.clone();
     thread::spawn(move || {
         let open = Arc::new(AtomicUsize::new(0));
@@ -701,10 +733,16 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
     });
     let sender = state.clone();
     thread::spawn(move || {
+        let mut previous = HashMap::new();
+        let started = Instant::now();
         let mut profiles = HashMap::<String, Instant>::new();
         while !sender.stopping.load(Ordering::Relaxed) {
             if sender.available() {
                 let peers = sender.reachable_peers();
+                if started.elapsed() > Duration::from_secs(4) {
+                    alerts::presence_changes(&status_app, &sender, &previous, &peers);
+                }
+                previous = peers.clone();
                 profiles.retain(|id, _| peers.contains_key(id));
                 for (id, peer) in peers {
                     let refresh = profiles
@@ -732,7 +770,9 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
                     for message in downloads {
                         let peer = state.peers.lock().unwrap().get(&message.peer).cloned();
                         if let Some(peer) = peer {
-                            let _ = download(&state, &peer, message);
+                            if download(&state, &peer, message).is_ok() {
+                                alerts::completed(&state, &peer.contact.id);
+                            }
                         }
                     }
                 }
@@ -790,6 +830,40 @@ mod tests {
         )
     }
 
+    #[test]
+    fn history_cleanup_preserves_pending_messages_and_downloads() {
+        let path = Scratch::new();
+        let mut store = Store::open(path.0.clone()).unwrap();
+        let download = path.0.join("report.txt");
+        fs::write(&download, "saved").unwrap();
+        store
+            .connection
+            .execute_batch(
+                "
+            INSERT INTO messages(id,peer,outgoing,text,time,delivery,file,transfer) VALUES
+            (randomblob(16),'peer',1,'pending',1,'queued',NULL,NULL),
+            (randomblob(16),'peer',0,'new',2,'delivered',NULL,NULL),
+            (randomblob(16),'peer',1,'sent',3,'delivered',NULL,NULL),
+            (randomblob(16),'peer',0,'',4,'read','{}','complete'),
+            (randomblob(16),'peer',0,'',5,'read','{}','accepted');
+            INSERT INTO shared_messages VALUES
+            ('public',randomblob(16),0,'peer','seen',1,1),
+            ('public',randomblob(16),0,'peer','new',2,0);
+        ",
+            )
+            .unwrap();
+        store.connection.execute("INSERT INTO received_files SELECT peer,id,?1,'report.txt' FROM messages WHERE transfer='complete'",[path.0.to_str().unwrap()]).unwrap();
+        assert_eq!(store.clear_history(false).unwrap(), 2);
+        assert_eq!(store.clear_history(true).unwrap(), 1);
+        assert_eq!(store.clear_history(true).unwrap(), 0);
+        drop(store);
+        let reopened = Store::open(path.0.clone()).unwrap();
+        let remaining: (usize,usize,usize) = reopened.connection.query_row(
+            "SELECT (SELECT count(*) FROM messages),(SELECT count(*) FROM shared_messages),(SELECT count(*) FROM received_files)",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(remaining, (3, 1, 0));
+        assert_eq!(fs::read_to_string(download).unwrap(), "saved");
+    }
     #[test]
     fn room_waits_for_invitation_and_accepts_only_members() {
         let owner_path = Scratch::new();

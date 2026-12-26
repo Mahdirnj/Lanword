@@ -1,6 +1,8 @@
+mod alerts;
 mod commands;
 mod files;
 mod local_test;
+mod migration;
 mod model;
 mod network;
 mod rooms;
@@ -46,7 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .setup(move |app| {
             let root = app.path().app_local_data_dir()?;
-            let store = match local_test {
+            let store = migration::import(&root, local_test).and_then(|_| match local_test {
                 Some(test) => test.store(&root),
                 None => storage::Store::open(root).map(|mut store| {
                     if let Ok(downloads) = app.path().download_dir() {
@@ -54,7 +56,7 @@ pub fn run() {
                     }
                     store
                 }),
-            };
+            });
             let state = match store.and_then(|store| Lanword::new(store, local_test)) {
                 Ok(state) => Arc::new(state),
                 Err(error) => {
@@ -227,6 +229,10 @@ pub fn run() {
             commands::open_attachment,
             commands::reveal_file,
             commands::backup,
+            alerts::preview_sound,
+            commands::choose_sound,
+            commands::view_downloads,
+            commands::clear_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lanword");

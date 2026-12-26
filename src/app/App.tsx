@@ -40,7 +40,8 @@ export default function App() {
   position.current = { peer, limit };
   const language = preferences?.language ?? setupLanguage ?? snapshot?.settings.language ?? "en";
   const t = strings[language];
-  const settingTheme = preferences?.theme ?? snapshot?.settings.theme ?? "system";
+  const display = preferences ?? snapshot?.settings;
+  const settingTheme = display?.theme ?? "system";
   const mode = settingTheme === "system" ? (systemDark ? "dark" : "light") : settingTheme;
   const direction = language === "fa" ? "rtl" : "ltr";
   const conversation = snapshot?.conversations.find(item => item.contact.id === peer);
@@ -101,7 +102,9 @@ export default function App() {
     document.documentElement.lang = language;
     document.documentElement.dir = direction;
     document.documentElement.dataset.theme = mode;
-  }, [language, direction, mode]);
+    document.documentElement.dataset.accent = display?.accent ?? "indigo";
+    document.documentElement.toggleAttribute("data-reduce-motion", Boolean(display?.reduceMotion));
+  }, [language, direction, mode, display?.accent, display?.reduceMotion]);
 
   const chatCanBeShown = Boolean(snapshot || error);
   useEffect(() => {
@@ -174,7 +177,7 @@ export default function App() {
     if (id === peer) select(visibleTabs.filter(tab => tab !== id).pop() ?? null);
   }
 
-  return <Theme appearance={mode} accentColor="indigo" grayColor="slate" radius="medium">
+  return <Theme appearance={mode} accentColor={display?.accent ?? "indigo"} grayColor="slate" radius="medium">
     <div className="shell">
       {error && !preferences && <div className="feedback" data-error="true" role="alert">
         <span><strong>{t.failed}</strong><small dir="auto">{error === "no public recipients" ? t.noAvailable : error}</small></span>

@@ -275,14 +275,15 @@ fn prune_messages(db: &Connection, room: &Room, local: &str) -> Result<()> {
 }
 
 pub fn send(state: &Lanword, room: String, text: &str) -> Result<()> {
-    let text = text_message(text)?;
     let public_peers = if room == PUBLIC {
         Some(state.reachable_peers())
     } else {
         None
     };
     let mut store = state.store.lock().unwrap();
-    let author = store.settings()?.name;
+    let settings = store.settings()?;
+    let text = text_message(text, settings.preserve_spaces)?;
+    let author = settings.name;
     if author.is_empty() || !valid_name(&author) {
         return Err("profile unavailable".into());
     }
@@ -335,7 +336,7 @@ pub fn receive(
     text: &str,
     revision: u32,
 ) -> Result<Received> {
-    text_message(text)?;
+    text_message(text, true)?;
     if !valid_name(author) || author.trim().is_empty() {
         return Err("invalid sender name".into());
     }

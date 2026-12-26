@@ -57,6 +57,8 @@ struct RoomManagement {
 pub struct Snapshot {
     username: String,
     settings: Settings,
+    active_network: NetworkSettings,
+    history_directory: PathBuf,
     default_download_directory: PathBuf,
     conversations: Vec<Conversation>,
     network_error: Option<String>,
@@ -132,6 +134,7 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
         let member_count = room.members.len();
         conversations.push(Conversation {
             contact: Contact {
+                personal: Personal::default(),
                 id: room.id,
                 name: room.name,
                 username: String::new(),
@@ -162,6 +165,8 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
     }
     Ok(Snapshot {
         username: state.username.clone(),
+        active_network: state.network,
+        history_directory: store.root.clone(),
         settings: store.settings()?,
         default_download_directory: store.default_download_directory.clone(),
         conversations,
@@ -187,8 +192,19 @@ pub fn timeline(state: AppState<'_>, peer: String, limit: u32) -> Reply<Vec<Mess
 
 #[tauri::command]
 pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings) -> Reply<()> {
+    if settings.network.udp < 1024
+        || settings.network.tcp < 1024
+        || !(250..=10000).contains(&settings.network.timeout_ms)
+    {
+        return Err("invalid network settings".into());
+    }
     settings.name = settings.name.trim().to_owned();
-    if settings.name.chars().count() > 60
+    settings.personal.first_name = settings.personal.first_name.trim().to_owned();
+    settings.personal.last_name = settings.personal.last_name.trim().to_owned();
+    settings.personal.about = settings.personal.about.trim().to_owned();
+    if !settings.personal.valid()
+        || settings.name.is_empty()
+        || settings.name.chars().count() > 60
         || settings.name.len() > 240
         || settings.avatar >= 6
         || settings.photo.as_ref().is_some_and(|photo| {
@@ -255,6 +271,47 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
 }
 
 #[tauri::command]
+pub fn view_downloads(state: AppState<'_>, directory: Option<PathBuf>) -> Reply<()> {
+    let default = state
+        .store
+        .lock()
+        .unwrap()
+        .default_download_directory
+        .clone();
+    let path = reply(local_directory(
+        directory.as_deref().unwrap_or(&default),
+        directory.is_none(),
+    ))?;
+    #[cfg(windows)]
+    {
+        let display = path.to_string_lossy();
+        std::process::Command::new("explorer.exe")
+            .arg(display.strip_prefix(r"\\?\").unwrap_or(&display))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn choose_sound(app: AppHandle) -> Reply<Option<PathBuf>> {
+    worker(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("WAV", &["wav"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path()?;
+        crate::alerts::play_custom(&path)?;
+        Ok(Some(path))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn choose_download_directory(app: AppHandle) -> Reply<Option<PathBuf>> {
     worker(move || {
         let Some(path) = app.dialog().file().blocking_pick_folder() else {
@@ -309,9 +366,10 @@ pub fn send_message(
     reply_to: Option<Uuid>,
 ) -> Reply<()> {
     reply((|| {
-        let text = text_message(&text)?.to_owned();
         known(&state, &peer)?;
-        state.store.lock().unwrap().insert(&Message {
+        let store = state.store.lock().unwrap();
+        let text = text_message(&text, store.settings()?.preserve_spaces)?.to_owned();
+        store.insert(&Message {
             id: Uuid::new_v4(),
             peer,
             outgoing: true,
@@ -336,7 +394,6 @@ pub fn broadcast_message(
     recipients: Option<Vec<String>>,
 ) -> Reply<usize> {
     reply((|| {
-        let text = text_message(&text)?;
         let mut available = state.reachable_peers();
         let recipients = match recipients {
             Some(mut ids) => {
@@ -356,7 +413,9 @@ pub fn broadcast_message(
             return Err("no available recipients".into());
         }
         let mut store = state.store.lock().unwrap();
-        if store.settings()?.name.is_empty() {
+        let settings = store.settings()?;
+        let text = text_message(&text, settings.preserve_spaces)?;
+        if settings.name.is_empty() {
             return Err("profile unavailable".into());
         }
         let transaction = store.connection.transaction()?;
@@ -958,6 +1017,13 @@ pub fn reveal_file(state: AppState<'_>, peer: String, id: Uuid, outgoing: bool) 
         return Err("Showing files in a folder is available on Windows.".into());
         Ok(())
     })())
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle, state: AppState<'_>, transfers: bool) -> Reply<usize> {
+    let count = reply(state.store.lock().unwrap().clear_history(transfers))?;
+    let _ = app.emit("lanword-change", ());
+    Ok(count)
 }
 
 #[tauri::command]

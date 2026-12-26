@@ -22,7 +22,7 @@ impl LocalTest {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::A => "Test A",
             Self::B => "Test B",
