@@ -114,9 +114,6 @@
   .composer { margin: 0 8px 8px; padding: 5px; }
 }
 @media (max-height: 500px) {
-  .preferences.rt-DialogContent { padding: 12px 14px; }
-  .settings-title { margin-bottom: 8px; }
-  .settings-actions { padding-top: 9px; }
   .settings-line { min-height: 43px; }
   .appbar { min-height: 53px; padding-block: 6px; }
   .account { padding-block: 9px; }

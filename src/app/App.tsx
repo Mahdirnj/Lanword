@@ -5,7 +5,8 @@ import { Button, Spinner, Theme } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
 import { Chat } from "./Chat";
 import { Directory } from "./Directory";
-import { Onboarding, Preferences } from "./Preferences";
+import { Onboarding } from "./Preferences";
+import { SettingsPanel } from "./settings/SettingsPanel";
 import { strings } from "./strings";
 import { PUBLIC_CHAT, type Message, type Settings, type Snapshot } from "./types";
 import { ToolButton } from "./ui";
@@ -13,6 +14,7 @@ import "./app.css";
 import "./chat.css";
 
 const initialPeer = new URLSearchParams(location.search).get("peer");
+const settingsWindow = new URLSearchParams(location.search).has("settings");
 const chatWindow = Boolean(initialPeer);
 const clock = () => window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -57,6 +59,7 @@ export default function App() {
       if (epoch !== generation.current || id <= applied.current) return;
       applied.current = id;
       setSnapshot(data);
+      if (settingsWindow) setPreferences(current => current ?? data.settings);
       if (current.peer === position.current.peer && current.limit === position.current.limit) {
         setMessages(timeline);
         setLoadedPeer(current.peer);
@@ -102,7 +105,7 @@ export default function App() {
 
   const chatCanBeShown = Boolean(snapshot || error);
   useEffect(() => {
-    if (!chatWindow || !chatCanBeShown || revealedChat.current) return;
+    if ((!chatWindow && !settingsWindow) || !chatCanBeShown || revealedChat.current) return;
     // Hidden WebViews can suspend animation frames, so reveal after the themed React commit.
     const timer = window.setTimeout(() => {
       revealedChat.current = true;
@@ -186,8 +189,8 @@ export default function App() {
           if (saved) setSetupLanguage(undefined);
           return saved;
         }} />}
-      {snapshot?.settings.name && !chatWindow && !peer &&
-        <Directory snapshot={snapshot} t={t} open={open} onSettings={() => setPreferences(snapshot.settings)}
+      {snapshot?.settings.name && !chatWindow && !settingsWindow && !peer &&
+        <Directory snapshot={snapshot} t={t} open={open} onSettings={() => void action("open_settings")}
           query={query} onQuery={setQuery} onChanged={() => void refresh()} onPresence={value => void action("set_presence", { value })} />}
       {snapshot?.settings.name && chatWindow && visibleTabs.length > 1 && <div className="chat-tabs" aria-label={t.chats}>
         {visibleTabs.map(id => <div key={id} className="chat-tab" data-active={id === peer}>
@@ -204,7 +207,7 @@ export default function App() {
         onBack={chatWindow ? undefined : () => select(null)}
         onLoad={() => setLimit(value => value + 60)} canLoad={messages.length >= limit}
         draft={drafts[peer] ?? ""} onDraft={value => setDrafts(current => ({ ...current, [peer]: value }))} />}
-      {snapshot && preferences && <Preferences snapshot={snapshot} value={preferences} onChange={setPreferences} onClose={() => { setError(""); setPreferences(undefined); }} error={error}
+      {snapshot && preferences && <SettingsPanel snapshot={snapshot} value={preferences} onChange={setPreferences} onClose={() => void invoke("close_chat_window").catch(reason => setError(String(reason)))} error={error}
         onSave={settings => action("set_settings", { settings })} onBackup={() => action("backup")} />}
     </div>
   </Theme>;

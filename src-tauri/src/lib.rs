@@ -58,6 +58,7 @@ pub fn run() {
             let state = match store.and_then(|store| Lanword::new(store, local_test)) {
                 Ok(state) => Arc::new(state),
                 Err(error) => {
+                    show(app.handle());
                     use tauri_plugin_dialog::DialogExt;
                     app.dialog()
                         .message(format!("Lanword could not open its local data.\n\n{error}"))
@@ -73,6 +74,7 @@ pub fn run() {
             if let Some(test) = local_test {
                 if let Some(window) = app.get_webview_window("main") {
                     test.configure_window(&window)?;
+                    window.show()?;
                 }
                 return Ok(());
             }
@@ -84,7 +86,13 @@ pub fn run() {
             let offline = MenuItem::with_id(app, "offline", "Offline / آفلاین", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit / خروج", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &online, &away, &busy, &offline, &quit])?;
-            let mut tray = TrayIconBuilder::new()
+            let settings = state
+                .store
+                .lock()
+                .unwrap()
+                .settings()
+                .map_err(|error| error.to_string())?;
+            let mut tray = TrayIconBuilder::with_id("lanword")
                 .menu(&menu)
                 .tooltip("Lanword")
                 .show_menu_on_left_click(false)
@@ -112,22 +120,59 @@ pub fn run() {
                     let _ = commands::presence(app, &state, value);
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show(tray.app_handle());
+                    let app = tray.app_handle();
+                    let state = app.state::<Arc<Lanword>>();
+                    let Ok(settings) = state.store.lock().unwrap().settings() else {
+                        return;
+                    };
+                    let activate = match event {
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } => !settings.double_click_tray,
+                        TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        } => settings.double_click_tray,
+                        _ => false,
+                    };
+                    if activate {
+                        if let Some(window) = app.get_webview_window("main")
+                            && settings.tray_toggle
+                            && window.is_visible().unwrap_or(false)
+                            && !window.is_minimized().unwrap_or(false)
+                        {
+                            let _ = window.hide();
+                        } else {
+                            show(app);
+                        }
                     }
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            tray.build(app)?.set_visible(!settings.hide_tray)?;
+            if settings.hide_tray || !settings.start_hidden || settings.name.is_empty() {
+                show(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(event, WindowEvent::Resized(_))
+                && window.is_minimized().unwrap_or(false)
+                && let Some(state) = window.try_state::<Arc<Lanword>>()
+                && state.local_test.is_none()
+                && state
+                    .store
+                    .lock()
+                    .unwrap()
+                    .settings()
+                    .is_ok_and(|s| s.minimize_to_tray && !s.hide_tray)
+            {
+                let _ = window.hide();
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(state) = window.try_state::<Arc<Lanword>>() {
                     state.active.lock().unwrap().remove(window.label());
@@ -135,7 +180,14 @@ pub fn run() {
                         && !state.stopping.load(std::sync::atomic::Ordering::Relaxed)
                     {
                         api.prevent_close();
-                        if state.local_test.is_some() {
+                        if state.local_test.is_some()
+                            || state
+                                .store
+                                .lock()
+                                .unwrap()
+                                .settings()
+                                .is_ok_and(|s| s.hide_tray)
+                        {
                             state.stop();
                             let app = window.app_handle().clone();
                             std::thread::spawn(move || {
@@ -151,6 +203,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
+            commands::open_settings,
+            commands::check_update,
             commands::timeline,
             commands::set_settings,
             commands::choose_download_directory,

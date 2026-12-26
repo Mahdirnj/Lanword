@@ -1,4 +1,11 @@
 const en = {
+  messages: "Messages", history: "History", alerts: "Alerts", network: "Network", files: "File transfer",
+  appearance: "Appearance", hotkeys: "Shortcuts", account: "Account", launch: "Startup", tray: "System tray",
+  showWindow: "Show main window on startup", trayIcon: "Show system tray icon", trayMin: "Minimize to system tray",
+  trayClick: "Open with a single click", notify: "Show Windows notifications", trayToggle: "Hide open window by clicking the tray icon",
+  reset: "Reset preferences", cancelSettings: "Cancel", updates: "Check for updates", updateHint: "Compare the version in a local Lanword installer filename.",
+  invalidSetup: "Choose an original Lanword setup filename.", newer: "Newer version", older: "Same or older version",
+  peers: "Available coworkers", searchKey: "Search chats", sendKey: "Send message", newline: "New line",
   settings: "Settings", profile: "Profile", language: "Language",
   theme: "Theme", system: "System", light: "Light", dark: "Dark",
   layout: "Chat windows", tabs: "Tabbed window", separate: "Separate windows", main: "Main window",
@@ -50,6 +57,13 @@ const en = {
 };
 
 const fa: typeof en = {
+  messages: "پیام‌ها", history: "تاریخچه", alerts: "اعلان‌ها", network: "شبکه", files: "انتقال فایل",
+  appearance: "ظاهر", hotkeys: "میانبرها", account: "حساب کاربری", launch: "راه‌اندازی", tray: "کنار ساعت ویندوز",
+  showWindow: "نمایش پنجره اصلی هنگام شروع", trayIcon: "نمایش آیکن کنار ساعت", trayMin: "انتقال پنجره به کنار ساعت هنگام کوچک کردن",
+  trayClick: "باز کردن با یک کلیک", notify: "نمایش اعلان‌های ویندوز", trayToggle: "پنهان کردن پنجره با کلیک روی آیکن کنار ساعت",
+  reset: "بازنشانی تنظیمات", cancelSettings: "انصراف", updates: "بررسی به‌روزرسانی", updateHint: "نسخهٔ درج‌شده در نام فایل نصب محلی Lanword را مقایسه کنید.",
+  invalidSetup: "فایل نصب Lanword را با نام اصلی انتخاب کنید.", newer: "نسخه جدیدتر", older: "نسخه یکسان یا قدیمی‌تر",
+  peers: "همکاران در دسترس", searchKey: "جست‌وجوی گفت‌وگوها", sendKey: "ارسال پیام", newline: "خط جدید",
   settings: "تنظیمات", profile: "پروفایل", language: "زبان",
   theme: "تم", system: "سیستم", light: "روشن", dark: "تاریک",
   layout: "پنجره‌های چت", tabs: "پنجره زبانه‌دار", separate: "پنجره‌های جدا", main: "پنجره اصلی",

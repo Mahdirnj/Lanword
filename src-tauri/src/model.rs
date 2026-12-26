@@ -27,6 +27,12 @@ pub struct Settings {
     pub theme: Theme,
     pub layout: Layout,
     pub autostart: bool,
+    pub start_hidden: bool,
+    pub hide_tray: bool,
+    pub minimize_to_tray: bool,
+    pub double_click_tray: bool,
+    pub disable_notifications: bool,
+    pub tray_toggle: bool,
     pub private_notifications: bool,
     pub download_directory: Option<std::path::PathBuf>,
 }

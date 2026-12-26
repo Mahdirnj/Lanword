@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="face" cx=".28" cy=".1" r=".95">
+      <stop stop-color="#ffe787"/><stop offset=".76" stop-color="#ffab22"/><stop offset="1" stop-color="#c77810"/>
+    </radialGradient>
+    <linearGradient id="metal" x2=".3" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#b9c9e8"/></linearGradient>
+    <linearGradient id="glass" x2=".6" y2="1"><stop stop-color="#a1eeff"/><stop offset="1" stop-color="#4382ed"/></linearGradient>
+    <g id="shape"><circle cx="32" cy="49" r="8" fill="#ed8131"/><path d="M10 46Q5 43 12 36L15 22Q16 10 27 9Q32-3 37 9Q49 11 50 24L52 36Q61 45 53 47Q32 51 10 46Z"/><path d="M22 24Q22 17 28 16" stroke="#fff9cc" stroke-width="4" stroke-linecap="round" fill="none"/></g>
+  </defs>
+  <g transform="rotate(-5 32 32)">
+    <use href="#shape" y="3" fill="#c77810"/>
+    <use href="#shape" fill="url(#face)"/>
+  </g>
+</svg>

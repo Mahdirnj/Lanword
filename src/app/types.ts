@@ -11,6 +11,12 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   layout: Layout;
   autostart: boolean;
+  startHidden: boolean;
+  hideTray: boolean;
+  minimizeToTray: boolean;
+  doubleClickTray: boolean;
+  disableNotifications: boolean;
+  trayToggle: boolean;
   privateNotifications: boolean;
   downloadDirectory: string | null;
 }

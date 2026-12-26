@@ -288,7 +288,8 @@ fn connect(state: &Lanword, peer: &Peer) -> Result<Channel> {
 
 fn notify(app: &AppHandle, state: &Lanword, peer: &str, file: bool, text: &str) -> Result<()> {
     let settings = state.store.lock().unwrap().settings()?;
-    if settings.presence == Presence::Busy
+    if settings.disable_notifications
+        || settings.presence == Presence::Busy
         || state.active.lock().unwrap().iter().any(|(label, id)| {
             id == peer
                 && app

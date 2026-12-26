@@ -208,19 +208,48 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
     if state.local_test.is_some() {
         settings.autostart = false;
     }
-    if old.autostart != settings.autostart {
-        let manager = app.autolaunch();
-        let result = if settings.autostart {
-            manager.enable()
-        } else {
-            manager.disable()
-        };
-        result.map_err(|e| e.to_string())?;
+    if settings.hide_tray {
+        settings.start_hidden = false;
+        settings.minimize_to_tray = false;
+        settings.tray_toggle = false;
     }
-    reply(store.put(
-        "settings",
-        &serde_json::to_vec(&settings).map_err(|e| e.to_string())?,
-    ))?;
+    let encoded = serde_json::to_vec(&settings).map_err(|e| e.to_string())?;
+    if old.hide_tray != settings.hide_tray && state.local_test.is_none() {
+        let tray = app.tray_by_id("lanword").ok_or("tray unavailable")?;
+        if settings.hide_tray {
+            crate::show(&app);
+        }
+        tray.set_visible(!settings.hide_tray)
+            .map_err(|e| e.to_string())?;
+    }
+    let apply = (|| -> Reply<()> {
+        if old.autostart != settings.autostart {
+            let manager = app.autolaunch();
+            let result = if settings.autostart {
+                manager.enable()
+            } else {
+                manager.disable()
+            };
+            result.map_err(|e| e.to_string())?;
+        }
+        reply(store.put("settings", &encoded))
+    })();
+    if let Err(error) = apply {
+        if old.autostart != settings.autostart {
+            let manager = app.autolaunch();
+            let _ = if old.autostart {
+                manager.enable()
+            } else {
+                manager.disable()
+            };
+        }
+        if old.hide_tray != settings.hide_tray
+            && let Some(tray) = app.tray_by_id("lanword")
+        {
+            let _ = tray.set_visible(!old.hide_tray);
+        }
+        return Err(error);
+    }
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -438,6 +467,68 @@ pub fn active_chat(window: WebviewWindow, state: AppState<'_>, peer: Option<Stri
 }
 
 #[tauri::command]
+pub async fn open_settings(app: AppHandle, state: AppState<'_>) -> Reply<()> {
+    reply((|| {
+        if let Some(window) = app.get_webview_window("settings") {
+            window.unminimize()?;
+            window.set_focus()?;
+            return Ok(());
+        }
+        let settings = state.store.lock().unwrap().settings()?;
+        let theme = match settings.theme {
+            Theme::Light => Some(tauri::Theme::Light),
+            Theme::Dark => Some(tauri::Theme::Dark),
+            Theme::System => None,
+        };
+        WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("index.html?settings".into()))
+            .title("Lanword")
+            .visible(false).focused(false).theme(theme)
+            .inner_size(750., 603.).min_inner_size(470., 410.)
+            .additional_browser_args("--disable-background-networking --disable-component-update --disable-sync --no-first-run")
+            .build()?;
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> Reply<Option<(String, bool)>> {
+    worker(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Lanword setup", &["exe"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path()?;
+        if !local_path(&path) || !local_path(&path.canonicalize()?) {
+            return Err("local installer required".into());
+        }
+        // Tauri NSIS bundles use Lanword_<version>_<architecture>-setup.exe.
+        let version = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("Lanword_"))
+            .and_then(|s| s.strip_suffix("-setup.exe"))
+            .and_then(|s| s.split_once('_'))
+            .map(|(v, _)| v)
+            .ok_or("invalid installer name")?;
+        let parts = version
+            .split('.')
+            .map(str::parse::<u64>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let candidate: [u64; 3] = parts.try_into().map_err(|_| "invalid version")?;
+        let current = &app.package_info().version;
+        Ok(Some((
+            version.to_owned(),
+            candidate > [current.major, current.minor, current.patch],
+        )))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Reply<()> {
     reply((|| {
         known_conversation(&state, &peer)?;
@@ -510,7 +601,7 @@ fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
 #[tauri::command]
 pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
     reply((|| {
-        if window.label() == "chats" || window.label().starts_with("chat-") {
+        if matches!(window.label(), "settings" | "chats") || window.label().starts_with("chat-") {
             window.show()?;
             window.set_focus()?;
         }
@@ -520,7 +611,7 @@ pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
 
 #[tauri::command]
 pub fn close_chat_window(window: WebviewWindow) -> Reply<()> {
-    if window.label() == "chats" || window.label().starts_with("chat-room-") {
+    if matches!(window.label(), "settings" | "chats") || window.label().starts_with("chat-room-") {
         window.close().map_err(|error| error.to_string())?;
     }
     Ok(())
