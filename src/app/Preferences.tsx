@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Button, Dialog, Select, Switch, TextField } from "@radix-ui/themes";
 import {
   ArrowRightIcon, CameraIcon, CheckIcon, Cross2Icon, DesktopIcon, GlobeIcon,
@@ -108,7 +109,23 @@ export function Preferences({ snapshot, value, onChange, onClose, onSave, onBack
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"profile" | "general" | "storage">("general");
   const [backedUp, setBackedUp] = useState(false);
+  const [folderError, setFolderError] = useState("");
   const patch = (fields: Partial<Settings>) => onChange({ ...value, ...fields });
+  const directory = value.downloadDirectory ?? snapshot.defaultDownloadDirectory;
+  const displayDirectory = directory?.replace(/^\\\\\?\\/, "");
+
+  async function chooseFolder() {
+    setBusy(true);
+    setFolderError("");
+    try {
+      const path = await invoke<string | null>("choose_download_directory");
+      if (path) patch({ downloadDirectory: path });
+    } catch (reason) {
+      setFolderError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Dialog.Content className="preferences" maxWidth="430px" aria-describedby={undefined}>
       <div className="settings-title">
@@ -128,10 +145,7 @@ export function Preferences({ snapshot, value, onChange, onClose, onSave, onBack
         } finally { setBusy(false); }
       }}>
         <div className="settings-body" key={tab}>
-          {tab === "profile" && <>
-            <ProfileFields value={value} username={snapshot.username} t={t} patch={patch} />
-            <details className="identity"><summary>{t.identity}</summary><code dir="ltr">{snapshot.id}</code></details>
-          </>}
+          {tab === "profile" && <ProfileFields value={value} username={snapshot.username} t={t} patch={patch} />}
           {tab === "general" && <>
             <div className="settings-line"><span>{t.language}</span>
               <LanguageSelect language={value.language} onChange={language => patch({ language })} label={t.language} />
@@ -159,7 +173,19 @@ export function Preferences({ snapshot, value, onChange, onClose, onSave, onBack
             {!snapshot.localTest && <label className="settings-line">{t.startup}<Switch checked={value.autostart} onCheckedChange={autostart => patch({ autostart })} /></label>}
             <label className="settings-line">{t.privacy}<Switch checked={value.privateNotifications} onCheckedChange={privateNotifications => patch({ privateNotifications })} /></label>
           </>}
-          {tab === "storage" && <div className="storage-view">
+          {tab === "storage" && <>
+            <section className="download-setting" aria-label={t.downloadFolder}>
+              <strong>{t.downloadFolder}</strong>
+              <p>{t.downloadFolderNote}</p>
+              <code className="download-path" dir="ltr">{displayDirectory}</code>
+              <div className="download-actions">
+                <Button type="button" variant="soft" disabled={busy} onClick={() => void chooseFolder()}>{t.chooseFolder}</Button>
+                {value.downloadDirectory && <Button type="button" variant="ghost" color="gray" disabled={busy}
+                  onClick={() => { patch({ downloadDirectory: null }); setFolderError(""); }}>{t.restoreDefault}</Button>}
+              </div>
+              {folderError && <p className="inline-error" role="alert">{t.failed} · <bdi>{folderError}</bdi></p>}
+            </section>
+            <div className="storage-view">
             <img src="/art/folder.png" alt="" />
             <p>{t.backupNote}</p>
             <Button type="button" variant="soft" disabled={busy} onClick={async () => {
@@ -167,7 +193,8 @@ export function Preferences({ snapshot, value, onChange, onClose, onSave, onBack
               try { setBackedUp(await onBackup()); } finally { setBusy(false); }
             }}>{t.backup}</Button>
             {backedUp && <p role="status">{t.backupDone}</p>}
-          </div>}
+            </div>
+          </>}
         </div>
         {error && <p className="inline-error" role="alert">{t.failed} · <bdi>{error}</bdi></p>}
         <footer className="settings-actions">

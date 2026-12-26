@@ -21,6 +21,7 @@ export default function App() {
   const [peer, setPeer] = useState(initialPeer);
   const [tabs, setTabs] = useState(initialPeer ? [initialPeer] : []);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [chatOpenCount, setChatOpenCount] = useState(0);
   const [limit, setLimit] = useState(60);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
@@ -28,6 +29,7 @@ export default function App() {
   const [setupLanguage, setSetupLanguage] = useState<Settings["language"]>();
   const [systemDark, setSystemDark] = useState(() => clock().matches);
   const [error, setError] = useState("");
+  const revealedChat = useRef(false);
   const generation = useRef(0);
   const request = useRef(0);
   const position = useRef({ peer, limit });
@@ -68,9 +70,13 @@ export default function App() {
   }, [refresh]);
 
   const select = useCallback((id: string | null) => {
-    if (position.current.peer === id) return;
+    if (id !== null) setChatOpenCount(count => count + 1);
+    if (position.current.peer === id) {
+      if (id !== null) void refresh();
+      return;
+    }
     setPeer(id); setMessages([]); setLimit(60);
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     const media = clock();
@@ -84,6 +90,17 @@ export default function App() {
     document.documentElement.dir = direction;
     document.documentElement.dataset.theme = mode;
   }, [language, direction, mode]);
+
+  const chatCanBeShown = Boolean(snapshot || error);
+  useEffect(() => {
+    if (!chatWindow || !chatCanBeShown || revealedChat.current) return;
+    // Hidden WebViews can suspend animation frames, so reveal after the themed React commit.
+    const timer = window.setTimeout(() => {
+      revealedChat.current = true;
+      void invoke("show_ready_chat").catch(reason => setError(String(reason)));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [chatCanBeShown]);
 
   useEffect(() => {
     let active = true;
@@ -158,7 +175,7 @@ export default function App() {
           <ToolButton label={t.close} onClick={() => closeTab(id)}><Cross2Icon /></ToolButton>
         </div>)}
       </div>}
-      {snapshot?.settings.name && peer && <Chat key={peer} peer={peer} messages={messages} settings={snapshot.settings} t={t} action={action}
+      {snapshot?.settings.name && peer && <Chat key={peer} peer={peer} messages={messages} openCount={chatOpenCount} settings={snapshot.settings} t={t} action={action}
         conversation={snapshot.conversations.find(item => item.contact.id === peer)}
         onBack={chatWindow ? undefined : () => select(null)}
         onLoad={() => setLimit(value => value + 60)} canLoad={messages.length >= limit}

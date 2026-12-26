@@ -148,6 +148,9 @@ img { display: block; -webkit-user-drag: none; }
 .person-row:hover { background: var(--subtle); }
 .person-row:active { background: var(--soft); }
 .person-copy, .chat-person, .account-name { flex: 1; display: grid; min-width: 0; gap: 3px; }
+.contact-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.muted-icon { display: inline-flex; flex: none; color: var(--muted); }
+.muted-icon svg { width: 14px; height: 14px; }
 .person-copy strong, .account-name strong, .chat-person strong, .person-copy small, .account-name small, .chat-person small {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
@@ -215,10 +218,10 @@ img { display: block; -webkit-user-drag: none; }
 .settings-body .portrait { margin-block: 8px 18px; }
 .settings-body .avatar-wrap { --diameter: 68px; }
 .settings-body .avatar-choice .avatar-wrap { --diameter: clamp(27px,9vw,39px); }
-.identity { margin-top: 16px; font-size: 13px; color: var(--muted); }
-.identity summary { cursor: pointer; }
-.identity code, .peer-identity { display: block; max-width: 100%; font-size: 12px; overflow-wrap: anywhere; white-space: normal; user-select: all; }
-.peer-identity { max-width: 210px; }
+.download-setting { padding-block: 12px; border-bottom: 1px solid var(--line); }
+.download-setting p { margin: 4px 0 8px; color: var(--muted); font-size: 13px; }
+.download-path { display: block; padding: 8px; font-size: 12px; text-align: left; background: var(--subtle); border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
+.download-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block-start: 10px; }
 .settings-line { justify-content: space-between; min-height: 52px; border-bottom: 1px solid var(--line); font-size: 13px; padding: 7px 0; }
 .settings-line:last-child { border-bottom: none; }
 .settings-line .rt-SelectTrigger { font-size: 13px; }

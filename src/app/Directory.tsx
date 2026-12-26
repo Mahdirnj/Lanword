@@ -44,14 +44,15 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
     return <button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
       <ProfileAvatar person={contact} presence={item.presence} />
       <span className="person-copy">
-        <strong><bdi>{contact.name}</bdi></strong>
+        <span className="contact-name"><strong><bdi>{contact.name}</bdi></strong>
+          {item.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
+        </span>
         <small>{item.last || item.lastFile
           ? <bdi>{item.last || t.file}</bdi> : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
       </span>
       <span className="person-meta">
         {item.time !== null && <time>{new Date(item.time).toDateString() === today ? time.format(item.time) : date.format(item.time)}</time>}
         <span className="row-badges">
-          {item.muted && <SpeakerOffIcon aria-label={t.mute} />}
           {item.pinned && <DrawingPinIcon aria-label={t.pinned} />}
           {item.unread > 0 && <span className="unread" aria-label={`${item.unread} ${t.unread}`}>
             {item.unread > 99 ? "99+" : item.unread.toLocaleString(settings.language)}

@@ -1,4 +1,4 @@
-use crate::model::*;
+use crate::{files, model::*};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     fs,
@@ -10,6 +10,12 @@ use uuid::Uuid;
 pub struct Store {
     pub connection: Connection,
     pub root: PathBuf,
+    pub default_download_directory: PathBuf,
+}
+
+pub struct IncomingFile {
+    pub directory: PathBuf,
+    pub name: Option<String>,
 }
 
 const MESSAGE_FIELDS: &str = "id,peer,outgoing,text,time,delivery,file,transfer,progress,reply";
@@ -64,8 +70,17 @@ impl Store {
             CREATE TABLE IF NOT EXISTS preferences (
                 peer TEXT PRIMARY KEY, pinned INTEGER NOT NULL DEFAULT 0, muted INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS received_files (
+                peer TEXT NOT NULL, id BLOB NOT NULL, directory TEXT NOT NULL, name TEXT,
+                PRIMARY KEY(peer, id)
+            );
         ")?;
-        Ok(Self { connection, root })
+        let default_download_directory = root.join("Downloads");
+        Ok(Self {
+            connection,
+            root,
+            default_download_directory,
+        })
     }
 
     pub fn config(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -200,12 +215,32 @@ impl Store {
             (false, "complete") => "transfer='accepted'",
             _ => return Err("invalid transfer decision".into()),
         };
+        let directory = if status == "accepted" {
+            let settings = self.settings()?;
+            let path = settings
+                .download_directory
+                .as_deref()
+                .unwrap_or(&self.default_download_directory);
+            Some(files::local_directory(
+                path,
+                settings.download_directory.is_none(),
+            )?)
+        } else {
+            None
+        };
         let transaction = self.connection.transaction()?;
         let changed = transaction.execute(
             &format!("UPDATE messages SET transfer=?1 WHERE peer=?2 AND outgoing=?3 AND id=?4 AND {condition}"),
             params![status, peer, outgoing, id],
         )?;
         if changed != 0 {
+            if let Some(directory) = directory {
+                let directory = directory.to_str().ok_or("invalid download directory")?;
+                transaction.execute(
+                    "INSERT INTO received_files(peer,id,directory) VALUES(?1,?2,?3)",
+                    params![peer, id, directory],
+                )?;
+            }
             Self::queue(
                 &transaction,
                 peer,
@@ -225,6 +260,73 @@ impl Store {
         self.root
             .join("files")
             .join(format!("{prefix}-{peer}-{id}"))
+    }
+
+    pub fn incoming_file(&self, peer: &str, id: Uuid) -> Result<Option<IncomingFile>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT directory,name FROM received_files WHERE peer=?1 AND id=?2",
+                params![peer, id],
+                |row| {
+                    Ok(IncomingFile {
+                        directory: PathBuf::from(row.get::<_, String>(0)?),
+                        name: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn attachment_path(&self, peer: &str, id: Uuid, outgoing: bool) -> Result<PathBuf> {
+        if !outgoing {
+            if let Some(incoming) = self.incoming_file(peer, id)? {
+                let name = incoming.name.ok_or("file has no saved name")?;
+                let path = files::local_directory(&incoming.directory, false)?.join(name);
+                if path.is_file() && files::local_path(&path.canonicalize()?) {
+                    return Ok(path);
+                }
+                return Err("received file is unavailable".into());
+            }
+        }
+        Ok(self.file(peer, id, outgoing))
+    }
+
+    pub fn finish_download(&mut self, message: &Message, partial: &Path) -> Result<()> {
+        let id = message.id;
+        let peer = &message.peer;
+        if !self
+            .message(peer, false, id)?
+            .is_some_and(|item| item.transfer.as_deref() == Some("accepted"))
+        {
+            return Err("transfer cancelled".into());
+        }
+        let file = message.file.as_ref().ok_or("file missing")?;
+        if let Some(incoming) = self.incoming_file(peer, id)? {
+            let directory = files::local_directory(&incoming.directory, false)?;
+            if partial.try_exists()? {
+                let base_name = files::safe_file_name(&file.name);
+                loop {
+                    let name = files::unused_file_name(&directory, &base_name)?;
+                    self.connection.execute(
+                        "UPDATE received_files SET name=?1 WHERE peer=?2 AND id=?3",
+                        params![name, peer, id],
+                    )?;
+                    let destination = directory.join(name);
+                    match files::publish_file(partial, &destination) {
+                        Ok(()) => break,
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+        } else if partial.try_exists()? {
+            fs::rename(partial, self.file(peer, id, false))?;
+        }
+        if fs::metadata(self.attachment_path(peer, id, false)?)?.len() != file.size {
+            return Err("received file size mismatch".into());
+        }
+        self.decide(peer, false, id, "complete")
     }
 
     pub fn backup(&self, destination: &Path) -> Result<()> {
@@ -247,6 +349,26 @@ impl Store {
                     .sync_all()?;
             }
         }
+        let mut statement = self.connection.prepare(
+            "SELECT r.peer,r.id FROM received_files r JOIN messages m
+             ON r.peer=m.peer AND r.id=m.id WHERE m.outgoing=0 AND m.transfer='complete'",
+        )?;
+        let received = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Uuid>(1)?))
+        })?;
+        for item in received {
+            let (peer, id) = item?;
+            let target = destination
+                .join("files")
+                .join(format!("received-{peer}-{id}"));
+            fs::copy(self.attachment_path(&peer, id, false)?, &target)?;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(target)?
+                .sync_all()?;
+        }
+        // The backup contains its own copies and can be restored on a different drive.
+        database.execute("DELETE FROM received_files", [])?;
         Ok(())
     }
 }

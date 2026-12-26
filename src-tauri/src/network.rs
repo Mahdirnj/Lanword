@@ -1,4 +1,5 @@
 use crate::{
+    files,
     local_test::LocalTest,
     model::*,
     storage::Store,
@@ -9,7 +10,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
@@ -442,14 +443,21 @@ fn serve_file(state: &Lanword, channel: &mut Channel, id: uuid::Uuid, offset: u6
 }
 
 fn download(state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
-    let size = message.file.ok_or("file missing")?.size;
-    let path = state
-        .store
-        .lock()
-        .unwrap()
-        .file(&message.peer, message.id, false);
-    let partial = path.with_extension("part");
-    if !path.exists() {
+    let size = message.file.as_ref().ok_or("file missing")?.size;
+    let (partial, completed) = {
+        let store = state.store.lock().unwrap();
+        if let Some(incoming) = store.incoming_file(&message.peer, message.id)? {
+            let directory = files::local_directory(&incoming.directory, false)?;
+            let partial = directory.join(format!(".lanword-{}-{}.part", message.peer, message.id));
+            let completed = incoming.name.map(|name| directory.join(name));
+            (partial, completed)
+        } else {
+            let path = store.file(&message.peer, message.id, false);
+            (path.with_extension("part"), Some(path))
+        }
+    };
+    let published = !partial.try_exists()? && completed.is_some_and(|path| path.is_file());
+    if !published {
         let mut writer = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -488,16 +496,12 @@ fn download(state: &Lanword, peer: &Peer, message: Message) -> Result<()> {
         }
         writer.sync_all()?;
         drop(writer);
-        fs::rename(&partial, &path)?;
-    }
-    if fs::metadata(path)?.len() != size {
-        return Err("received file size mismatch".into());
     }
     state
         .store
         .lock()
         .unwrap()
-        .decide(&message.peer, false, message.id, "complete")
+        .finish_download(&message, &partial)
 }
 
 fn exchange(state: &Lanword, peer: &Peer, refresh: bool) -> Result<()> {
@@ -647,6 +651,7 @@ pub fn start(app: AppHandle, state: Arc<Lanword>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use uuid::Uuid;
 
     struct Scratch(std::path::PathBuf);
@@ -743,6 +748,75 @@ mod tests {
             .unwrap();
         assert_eq!(stored.text, "سلام 🌱");
         assert_eq!(stored.delivery, "read");
+    }
+
+    #[test]
+    fn received_file_keeps_accepted_folder_without_replacing_files() {
+        let destination = Scratch::new();
+        let later_destination = Scratch::new();
+        let user_data = Scratch::new();
+        let backup_path = Scratch::new();
+        fs::create_dir(&destination.0).unwrap();
+        fs::write(destination.0.join("report.txt"), b"existing").unwrap();
+        let mut store = Store::open(user_data.0.clone()).unwrap();
+        let mut settings = Settings {
+            download_directory: Some(destination.0.clone()),
+            ..Settings::default()
+        };
+        store
+            .put("settings", &serde_json::to_vec(&settings).unwrap())
+            .unwrap();
+        let message = Message {
+            id: Uuid::new_v4(),
+            peer: "ab".repeat(32),
+            outgoing: false,
+            text: String::new(),
+            time: now(),
+            delivery: "delivered".into(),
+            file: Some(Attachment {
+                name: "report.txt".into(),
+                mime: "text/plain".into(),
+                size: 3,
+            }),
+            transfer: Some("offered".into()),
+            progress: 0,
+            reply: None,
+        };
+        store.insert(&message).unwrap();
+        store
+            .decide(&message.peer, false, message.id, "accepted")
+            .unwrap();
+        settings.download_directory = Some(later_destination.0.clone());
+        store
+            .put("settings", &serde_json::to_vec(&settings).unwrap())
+            .unwrap();
+        drop(store);
+
+        let mut store = Store::open(user_data.0.clone()).unwrap();
+        let partial = destination.0.join("test.part");
+        fs::write(&partial, b"new").unwrap();
+        store.finish_download(&message, &partial).unwrap();
+        let saved = store
+            .attachment_path(&message.peer, message.id, false)
+            .unwrap();
+        assert_eq!(
+            saved,
+            destination.0.join("report (2).txt").canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(saved).unwrap(), b"new");
+        assert_eq!(
+            fs::read(destination.0.join("report.txt")).unwrap(),
+            b"existing"
+        );
+        assert!(!later_destination.0.exists());
+
+        store.backup(&backup_path.0).unwrap();
+        let backup = Store::open(backup_path.0.clone()).unwrap();
+        let restored = backup
+            .attachment_path(&message.peer, message.id, false)
+            .unwrap();
+        assert!(restored.starts_with(&backup_path.0));
+        assert_eq!(fs::read(restored).unwrap(), b"new");
     }
 
     #[test]

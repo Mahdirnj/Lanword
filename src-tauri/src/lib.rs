@@ -1,4 +1,5 @@
 mod commands;
+mod files;
 mod local_test;
 mod model;
 mod network;
@@ -46,7 +47,12 @@ pub fn run() {
             let root = app.path().app_local_data_dir()?;
             let store = match local_test {
                 Some(test) => test.store(&root),
-                None => storage::Store::open(root),
+                None => storage::Store::open(root).map(|mut store| {
+                    if let Ok(downloads) = app.path().download_dir() {
+                        store.default_download_directory = downloads.join("Lanword");
+                    }
+                    store
+                }),
             };
             let state = match store.and_then(|store| Lanword::new(store, local_test)) {
                 Ok(state) => Arc::new(state),
@@ -146,16 +152,18 @@ pub fn run() {
             commands::snapshot,
             commands::timeline,
             commands::set_settings,
+            commands::choose_download_directory,
             commands::set_presence,
             commands::send_message,
             commands::read_messages,
             commands::active_chat,
             commands::open_chat,
+            commands::show_ready_chat,
             commands::preference,
             commands::offer_file,
             commands::decide_file,
             commands::preview,
-            commands::save_file,
+            commands::open_attachment,
             commands::reveal_file,
             commands::backup,
         ])

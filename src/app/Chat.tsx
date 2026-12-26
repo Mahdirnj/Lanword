@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Button, DropdownMenu, Popover } from "@radix-ui/themes";
+import { Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
 import {
-  ArrowLeftIcon, ArrowDownIcon, ArrowTopLeftIcon, CheckCircledIcon, CheckIcon, ClockIcon, DotsHorizontalIcon,
-  DownloadIcon, PaperPlaneIcon, Cross2Icon, ExternalLinkIcon,
+  ArrowLeftIcon, ArrowDownIcon, ArrowTopLeftIcon, CheckIcon, ClockIcon, DotsHorizontalIcon,
+  EyeOpenIcon, FileIcon, PaperPlaneIcon, Cross2Icon, SpeakerOffIcon,
 } from "@radix-ui/react-icons";
 import type { Conversation, Message, Settings } from "./types";
 import type { Strings } from "./strings";
@@ -17,8 +17,8 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
   const [image, setImage] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const { file, transfer, outgoing, id } = message;
-  const canSave = outgoing || transfer === "complete";
-  const canPreview = canSave && file?.mime.startsWith("image/") && file.size <= 4 * 1024 * 1024;
+  const ready = transfer === "complete";
+  const canPreview = (outgoing || ready) && file?.mime.startsWith("image/") && file.size <= 4 * 1024 * 1024;
   useEffect(() => {
     if (!canPreview) return;
     let active = true;
@@ -34,40 +34,60 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
     setWorking(true);
     try { await action("decide_file", { peer, id, outgoing, decision }); } finally { setWorking(false); }
   };
-  return <div className="attachment">
+  const open = () => void action("open_attachment", { peer, id, outgoing });
+  return <div className="attachment" data-ready={ready} onDoubleClick={event => {
+    if (ready && !(event.target as Element).closest("button")) open();
+  }}>
     {image && <img className="image-preview" src={image} alt={file.name} />}
     <div className="attachment-heading">
-      <img className="file-icon" src="/art/folder.png" alt="" />
-      <div><strong dir="auto">{file.name}</strong><small><bdi>{size}</bdi> · <bdi>{file.mime}</bdi></small></div>
+      <span className="file-icon"><FileIcon /></span>
+      <div className="attachment-details">
+        <strong dir="auto" title={file.name}>{file.name}</strong>
+        <small><bdi>{size}</bdi></small>
+      </div>
+      {ready && <div className="file-tools">
+        <Tooltip className="file-tooltip" content={t.showFile} sideOffset={7} delayDuration={350}>
+          <button type="button" aria-label={t.showFile} onClick={open}>
+            <EyeOpenIcon aria-hidden="true" />
+          </button>
+        </Tooltip>
+        <Tooltip className="file-tooltip" content={t.revealFile} sideOffset={7} delayDuration={350}>
+          <button type="button" aria-label={t.revealFile}
+            onClick={() => void action("reveal_file", { peer, id, outgoing })}>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 12.5V4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v1" />
+              <path d="M3 13.5h8.5a1 1 0 0 0 .94-.66l1.59-4.25a.75.75 0 0 0-.7-1.02H4.4a1 1 0 0 0-.94.66l-1.4 3.92A1 1 0 0 0 3 13.5Z" />
+            </svg>
+          </button>
+        </Tooltip>
+      </div>}
     </div>
-    <div className="transfer-state">
+    {!ready && <div className="transfer-state">
       <span>{t[transfer]}{transfer === "accepted" && <> · <bdi>{percent}%</bdi></>}</span>
       {transfer === "accepted" && <progress aria-label={t.accepted} max={Math.max(1, file.size)} value={message.progress} />}
-    </div>
-    <div className="attachment-actions">
+    </div>}
+    {!ready && <div className="attachment-actions">
       {!outgoing && transfer === "offered" && <>
         <Button size="1" disabled={working} onClick={() => void decide("accepted")}>{t.accept}</Button>
         <Button size="1" variant="soft" color="gray" disabled={working} onClick={() => void decide("rejected")}>{t.reject}</Button>
       </>}
       {(transfer === "accepted" || (outgoing && transfer === "offered")) &&
         <Button size="1" variant="soft" color="gray" disabled={working} onClick={() => void decide("cancelled")}>{t.cancel}</Button>}
-      {canSave && <ToolButton label={t.saveFile} onClick={() => void action("save_file", { peer, id, outgoing })}><DownloadIcon /></ToolButton>}
-      {canSave && <ToolButton label={t.revealFile} onClick={() => void action("reveal_file", { peer, id, outgoing })}><ExternalLinkIcon /></ToolButton>}
-    </div>
+    </div>}
   </div>;
 }
 
-export function Chat({ conversation, peer, messages, settings, t, action, onBack, onLoad, canLoad, draft, onDraft }: {
-  conversation?: Conversation; peer: string; messages: Message[]; settings: Settings; t: Strings;
+export function Chat({ conversation, peer, messages, openCount, settings, t, action, onBack, onLoad, canLoad, draft, onDraft }: {
+  conversation?: Conversation; peer: string; messages: Message[]; openCount: number; settings: Settings; t: Strings;
   action: Action; onBack?: () => void; onLoad: () => void; canLoad: boolean; draft: string; onDraft: (value: string) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const stickToEnd = useRef(true);
+  const emojiCaret = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
   const tooLong = new TextEncoder().encode(draft.trim()).length > 16000;
-  const historyHeight = useRef<number | null>(null);
-  const lastId = messages[messages.length - 1]?.id;
+  const latest = messages[messages.length - 1];
+  const latestKey = latest ? `${latest.outgoing}-${latest.id}` : null;
   const [responding, setResponding] = useState<Message | null>(null);
   const [sending, setSending] = useState(false);
   const [attaching, setAttaching] = useState(false);
@@ -80,13 +100,16 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
   const person = conversation?.contact;
 
   useLayoutEffect(() => {
-    const node = list.current;
-    if (!node) return;
-    if (historyHeight.current !== null) {
-      node.scrollTop += node.scrollHeight - historyHeight.current;
-      historyHeight.current = null;
-    } else if (stickToEnd.current) node.scrollTop = node.scrollHeight;
-  }, [lastId, messages.length]);
+    if (emojiCaret.current === null) return;
+    textarea.current?.setSelectionRange(emojiCaret.current, emojiCaret.current);
+    emojiCaret.current = null;
+  }, [draft]);
+
+  useLayoutEffect(() => {
+    // The scroll container starts at the newest edge, even if an image loads later.
+    list.current?.scrollTo({ top: 0, behavior: "instant" });
+    setShowJump(false);
+  }, [latestKey, openCount]);
 
   useEffect(() => {
     let disposed = false;
@@ -138,7 +161,7 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
     setSending(true);
     try {
       if (await action("send_message", { peer, text: draft, replyTo: responding?.id ?? null })) {
-        onDraft(""); setResponding(null); stickToEnd.current = true;
+        onDraft(""); setResponding(null); setEmojiOpen(false);
       }
     } finally { setSending(false); textarea.current?.focus(); }
   }
@@ -147,7 +170,10 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
     <header className="chat-header">
       {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
       {person && <ProfileAvatar person={person} presence={presence} />}
-      <div className="chat-person"><strong dir="auto">{person?.name ?? t.conversation}</strong>
+      <div className="chat-person">
+        <div className="contact-name"><strong dir="auto">{person?.name ?? t.conversation}</strong>
+          {conversation?.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
+        </div>
         <small>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</small>
       </div>
       {conversation && <DropdownMenu.Root>
@@ -159,22 +185,14 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
           <DropdownMenu.Item onSelect={() => void action("preference", { peer, pinned: conversation.pinned, muted: !conversation.muted })}>
             {conversation.muted ? t.unmute : t.mute}
           </DropdownMenu.Item>
-          <DropdownMenu.Separator />
-          <DropdownMenu.Label>{t.identity}</DropdownMenu.Label>
-          <DropdownMenu.Label><code className="peer-identity" dir="ltr">{peer}</code></DropdownMenu.Label>
         </DropdownMenu.Content>
       </DropdownMenu.Root>}
     </header>
-    <div ref={list} className="message-list" role="log" aria-label={t.chats} aria-live="off" onScroll={event => {
-      const node = event.currentTarget;
-      stickToEnd.current = node.scrollHeight - node.clientHeight - node.scrollTop < 80;
-      setShowJump(!stickToEnd.current);
-    }}>
+    <div ref={list} className="message-list" role="log" aria-label={t.chats} aria-live="off"
+      onScroll={event => setShowJump(event.currentTarget.scrollTop < -80)}>
+      <div className="message-content">
       {!messages.length && <Empty type="chat" title={t.newChat}>{t.newChatBody}</Empty>}
-      {canLoad && <Button className="load-older" size="1" variant="soft" onClick={() => {
-        historyHeight.current = list.current?.scrollHeight ?? null;
-        onLoad();
-      }}>{t.loadOlder}</Button>}
+      {canLoad && <Button className="load-older" size="1" variant="soft" onClick={onLoad}>{t.loadOlder}</Button>}
       {messages.map((message, index) => {
         const label = date.format(message.time);
         const prior = messages[index - 1];
@@ -190,18 +208,25 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
               {message.file && <Attachment message={message} peer={peer} t={t} action={action} />}
               <footer><time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>
                 {message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
-                  {message.delivery === "read" ? <CheckCircledIcon /> : message.delivery === "delivered" ? <CheckIcon /> : <ClockIcon />}
+                  {message.delivery === "read" ? (
+                    <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"
+                      strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m1.5 7.7 2.4 2.4 6-6.1m-2.7 6.1L13.5 4" />
+                    </svg>
+                  ) : message.delivery === "delivered" ? <CheckIcon /> : <ClockIcon />}
                 </span>}
               </footer>
             </article>
-            <ToolButton className="reply-button" label={t.reply} onClick={() => { setResponding(message); textarea.current?.focus(); }}><ArrowTopLeftIcon /></ToolButton>
+            {!message.file && <button type="button" className="reply-button" aria-label={t.reply} title={t.reply}
+              onClick={() => { setResponding(message); textarea.current?.focus(); }}><ArrowTopLeftIcon aria-hidden="true" /></button>}
           </div>
         </div>;
       })}
+      </div>
     </div>
     {showJump && <div className="jump">
       <ToolButton label={t.jump} onClick={() => list.current?.scrollTo({
-        top: list.current.scrollHeight,
+        top: 0,
         behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       })}><ArrowDownIcon /></ToolButton>
     </div>}
@@ -210,26 +235,26 @@ export function Chat({ conversation, peer, messages, settings, t, action, onBack
         <ToolButton label={t.close} onClick={() => setResponding(null)}><Cross2Icon /></ToolButton>
       </div>}
       {tooLong && <div className="inline-error" role="alert">{t.longMessage}</div>}
-      <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
-        value={draft} readOnly={sending} onChange={event => onDraft(event.target.value)} onKeyDown={event => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-            event.preventDefault(); void send();
-          }
-        }} />
-      <div className="composer-actions">
+      <div className="composer-row">
         <ToolButton label={t.attach} disabled={attaching} onClick={async () => {
           setAttaching(true);
           try { await action("offer_file", { peer, path: null }); } finally { setAttaching(false); }
         }}><img src="/art/folder.png" alt="" /></ToolButton>
+        <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
+          value={draft} readOnly={sending} onChange={event => onDraft(event.target.value)} onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+              event.preventDefault();
+              void send();
+            }
+          }} />
         <Popover.Root open={emojiOpen} onOpenChange={setEmojiOpen}>
           <Popover.Trigger><ToolButton label={t.emoji}><img src="/art/smile.png" alt="" /></ToolButton></Popover.Trigger>
           <Popover.Content className="emoji-panel" side="top" align="start">
             <div className="emoji-grid">{emojis.map(emoji => <button key={emoji} type="button" onClick={() => {
               const start = textarea.current?.selectionStart ?? draft.length;
               const end = textarea.current?.selectionEnd ?? start;
+              emojiCaret.current = start + emoji.length;
               onDraft(draft.slice(0, start) + emoji + draft.slice(end));
-              setEmojiOpen(false);
-              requestAnimationFrame(() => { textarea.current?.focus(); textarea.current?.setSelectionRange(start + emoji.length, start + emoji.length); });
             }}>{emoji}</button>)}</div>
           </Popover.Content>
         </Popover.Root>

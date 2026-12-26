@@ -11,6 +11,7 @@ export interface Settings {
   layout: Layout;
   autostart: boolean;
   privateNotifications: boolean;
+  downloadDirectory: string | null;
 }
 
 export interface Contact {
@@ -33,9 +34,9 @@ export interface Conversation {
 }
 
 export interface Snapshot {
-  id: string;
   username: string;
   settings: Settings;
+  defaultDownloadDirectory: string;
   conversations: Conversation[];
   networkError: string | null;
   localTest: boolean;

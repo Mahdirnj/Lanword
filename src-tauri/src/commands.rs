@@ -1,4 +1,8 @@
-use crate::{model::*, network::Lanword};
+use crate::{
+    files::{local_directory, local_path, safe_file_name},
+    model::*,
+    network::Lanword,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -36,9 +40,9 @@ pub struct Conversation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    id: String,
     username: String,
     settings: Settings,
+    default_download_directory: PathBuf,
     conversations: Vec<Conversation>,
     network_error: Option<String>,
     local_test: bool,
@@ -89,9 +93,9 @@ fn load_snapshot(state: &Lanword) -> Result<Snapshot> {
         });
     }
     Ok(Snapshot {
-        id: state.id.clone(),
         username: state.username.clone(),
         settings: store.settings()?,
+        default_download_directory: store.default_download_directory.clone(),
         conversations,
         network_error: state.network_error.lock().unwrap().clone(),
         local_test: state.local_test.is_some(),
@@ -122,6 +126,11 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
     }
     let store = state.store.lock().unwrap();
     let old = reply(store.settings())?;
+    if settings.download_directory != old.download_directory {
+        if let Some(path) = settings.download_directory.as_ref() {
+            settings.download_directory = Some(reply(local_directory(path, false))?);
+        }
+    }
     settings.presence = old.presence;
     if state.local_test.is_some() {
         settings.autostart = false;
@@ -141,6 +150,17 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
     ))?;
     let _ = app.emit("lanword-change", ());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn choose_download_directory(app: AppHandle) -> Reply<Option<PathBuf>> {
+    worker(move || {
+        let Some(path) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        Ok(Some(local_directory(&path.into_path()?, false)?))
+    })
+    .await
 }
 
 pub fn presence(app: &AppHandle, state: &Lanword, value: Presence) -> Result<()> {
@@ -245,7 +265,8 @@ pub fn active_chat(window: WebviewWindow, state: AppState<'_>, peer: Option<Stri
 pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Reply<()> {
     reply((|| {
         known(&state, &peer)?;
-        let layout = state.store.lock().unwrap().settings()?.layout;
+        let settings = state.store.lock().unwrap().settings()?;
+        let layout = settings.layout;
         if layout == Layout::Main {
             return Ok(());
         }
@@ -255,21 +276,51 @@ pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Rep
             format!("chat-{peer}")
         };
         if let Some(window) = app.get_webview_window(&label) {
-            window.show()?;
-            window.unminimize()?;
-            window.set_focus()?;
+            if window.is_visible()? || window.is_minimized()? {
+                window.show()?;
+                window.unminimize()?;
+                window.set_focus()?;
+            }
             window.emit("lanword-open-chat", &peer)?;
         } else {
+            let theme = match settings.theme {
+                Theme::Light => Some(tauri::Theme::Light),
+                Theme::Dark => Some(tauri::Theme::Dark),
+                Theme::System => None,
+            };
+            let initial_theme = theme.or_else(|| {
+                app.get_webview_window("main")
+                    .and_then(|window| window.theme().ok())
+            });
+            let background = match initial_theme {
+                Some(tauri::Theme::Dark) => tauri::webview::Color(24, 28, 38, 255),
+                _ => tauri::webview::Color(255, 255, 255, 255),
+            };
             WebviewWindowBuilder::new(
                 &app,
                 &label,
                 WebviewUrl::App(format!("index.html?peer={peer}").into()),
             )
             .title("Lanword")
+            .visible(false)
+            .focused(false)
+            .theme(theme)
+            .background_color(background)
             .inner_size(600., 610.)
             .min_inner_size(340., 400.)
             .additional_browser_args("--disable-background-networking --disable-component-update --disable-sync --no-first-run")
             .build()?;
+        }
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
+    reply((|| {
+        if window.label() == "chats" || window.label().starts_with("chat-") {
+            window.show()?;
+            window.set_focus()?;
         }
         Ok(())
     })())
@@ -285,30 +336,6 @@ pub fn preference(state: AppState<'_>, peer: String, pinned: bool, muted: bool) 
         )?;
         Ok(())
     })())
-}
-
-fn local_path(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        let Some(Component::Prefix(prefix)) = path.components().next() else {
-            return false;
-        };
-        let drive = match prefix.kind() {
-            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) if path.is_absolute() => drive,
-            _ => return false,
-        };
-        let root = [u16::from(drive), u16::from(b':'), u16::from(92u8), 0];
-        // Fixed, removable, optical and RAM drives are local. Network drives return 4.
-        matches!(
-            unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) },
-            2 | 3 | 5 | 6
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        path.is_absolute()
-    }
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -447,7 +474,7 @@ fn attachment(
         return Err("file is still incomplete".into());
     }
     Ok((
-        store.file(peer, id, outgoing),
+        store.attachment_path(peer, id, outgoing)?,
         message.file.ok_or("attachment not found")?,
     ))
 }
@@ -486,8 +513,7 @@ pub async fn preview(
 }
 
 #[tauri::command]
-pub async fn save_file(
-    app: AppHandle,
+pub async fn open_attachment(
     state: AppState<'_>,
     peer: String,
     id: Uuid,
@@ -496,42 +522,127 @@ pub async fn save_file(
     let state = state.inner().clone();
     worker(move || {
         let (source, file) = attachment(&state, &peer, id, outgoing)?;
-        let name: String = file
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                    '_'
-                } else {
-                    c
+        let name = safe_file_name(&file.name);
+        let extension = Path::new(&name)
+            .extension()
+            .and_then(|part| part.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(
+            extension.as_str(),
+            "txt"
+                | "md"
+                | "log"
+                | "csv"
+                | "pdf"
+                | "doc"
+                | "docx"
+                | "xls"
+                | "xlsx"
+                | "ppt"
+                | "pptx"
+                | "odt"
+                | "ods"
+                | "odp"
+                | "rtf"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "gif"
+                | "bmp"
+                | "tif"
+                | "tiff"
+                | "heic"
+                | "mp3"
+                | "wav"
+                | "ogg"
+                | "mp4"
+                | "webm"
+                | "mkv"
+                | "mov"
+                | "zip"
+                | "7z"
+                | "rar"
+        ) {
+            return Err("Use Show in folder for this file type.".into());
+        }
+
+        let source = source.canonicalize()?;
+        if !local_path(&source) || !source.is_file() {
+            return Err("local attachment not found".into());
+        }
+        let path = if source
+            .extension()
+            .and_then(|part| part.to_str())
+            .is_some_and(|part| part.eq_ignore_ascii_case(&extension))
+        {
+            source
+        } else {
+            // Older attachments and sent copies are stored under a name without an extension.
+            let prefix = if outgoing { "sent" } else { "received" };
+            let folder = state
+                .store
+                .lock()
+                .unwrap()
+                .root
+                .join("opened")
+                .join(format!("{prefix}-{peer}-{id}"));
+            let target = local_directory(&folder, true)?.join(name);
+            if !target.is_file() {
+                let staging = target.with_extension(format!("{}.part", Uuid::new_v4()));
+                fs::copy(&source, &staging)?;
+                if let Err(error) = crate::files::publish_file(&staging, &target) {
+                    let _ = fs::remove_file(&staging);
+                    if error.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(error.into());
+                    }
                 }
-            })
-            .collect();
-        let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
-            return Ok(());
+            }
+            target.canonicalize()?
         };
-        let path = path.into_path()?;
-        let parent = path.parent().ok_or("invalid destination")?;
-        if !local_path(&path) || !local_path(&parent.canonicalize()?) {
-            return Err("select a local destination".into());
+        if !local_path(&path) {
+            return Err("local attachment not found".into());
         }
-        if path.exists() {
-            return Err("choose a new filename to avoid replacing an existing file".into());
-        }
-        let mut input = File::open(source)?;
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
-        if result.is_err() {
-            drop(output);
-            let _ = fs::remove_file(&path);
-        }
-        result?;
-        Ok(())
+        open_local_file(&path)
     })
     .await
+}
+
+#[cfg(windows)]
+fn open_local_file(path: &Path) -> Result<()> {
+    use std::{
+        os::windows::ffi::OsStrExt,
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let path = path.to_string_lossy();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let path: Vec<u16> = std::ffi::OsStr::new(path)
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err("Windows could not open this file with its default app.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_local_file(_path: &Path) -> Result<()> {
+    Err("Opening files is available on Windows.".into())
 }
 
 #[tauri::command]
@@ -541,9 +652,18 @@ pub fn reveal_file(state: AppState<'_>, peer: String, id: Uuid, outgoing: bool) 
         if !path.is_file() {
             return Err("local attachment not found".into());
         }
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn()?;
+        let display = path.to_string_lossy();
+        let display = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!(r#"/select,"{display}""#))
+                .spawn()?;
+        }
+        #[cfg(not(windows))]
+        return Err("Showing files in a folder is available on Windows.".into());
         Ok(())
     })())
 }

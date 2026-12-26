@@ -28,6 +28,7 @@ pub struct Settings {
     pub layout: Layout,
     pub autostart: bool,
     pub private_notifications: bool,
+    pub download_directory: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
