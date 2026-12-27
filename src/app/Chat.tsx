@@ -43,23 +43,23 @@ function Attachment({ message, chat, peer, t, action, view, fa }: { chat:string;
   return <div className="min-w-0 data-[ready=true]:cursor-pointer" data-ready={ready} onDoubleClick={event => {
     if (ready && !(event.target as Element).closest("button")) open();
   }}>
-    {image && <button className="cursor-zoom-in block max-w-full" type="button" onClick={view}><img className="max-w-full max-h-[155px] object-contain rounded-[7px] mb-[7px]" src={image} alt={file.name} /></button>}
+    {image && <button className="cursor-zoom-in block max-w-full" type="button" onClick={view}><img className="max-w-full max-h-38.75 object-contain rounded-[7px] mb-1.75" src={image} alt={file.name} /></button>}
     <div className="flex items-center gap-2">
-      <span className="[&_svg]:size-4 size-8 rounded-[8px] flex-none grid place-items-center bg-subtle text-accent-text"><FileIcon /></span>
+      <span className="[&_svg]:size-4 size-8 rounded-lg flex-none grid place-items-center bg-subtle text-accent-text"><FileIcon /></span>
       <div className="flex-1 min-w-0">
         <strong className="line-clamp-2 text-[13px] font-semibold leading-[1.4]" dir="auto" title={file.name}>{file.name}</strong>
         <small className="block text-[12px] text-(--caption)"><bdi>{size}</bdi></small>
       </div>
       {ready && <div className="flex items-center flex-none ps-1 [border-inline-start:1px_solid_var(--control)]">
         <Tooltip className="file-tooltip" content={t.showFile} sideOffset={7} delayDuration={350}>
-          <button className="size-8 grid place-items-center [flex:0_0_32px] text-ink rounded-[7px]
-            [&:is(:hover,:focus-visible)]:text-accent-text [&:is(:hover,:focus-visible)]:bg-soft [&_svg]:size-4" type="button" aria-label={t.showFile} onClick={open}>
+          <button className="size-8 grid place-items-center flex-[0_0_32px] text-ink rounded-[7px]
+            [:hover,:focus-visible]:text-accent-text [:hover,:focus-visible]:bg-soft [&_svg]:size-4" type="button" aria-label={t.showFile} onClick={open}>
             <EyeOpenIcon aria-hidden="true" />
           </button>
         </Tooltip>
         <Tooltip className="file-tooltip" content={t.revealFile} sideOffset={7} delayDuration={350}>
-          <button className="size-8 grid place-items-center [flex:0_0_32px] text-ink rounded-[7px]
-            [&:is(:hover,:focus-visible)]:text-accent-text [&:is(:hover,:focus-visible)]:bg-soft [&_svg]:size-4" type="button" aria-label={t.revealFile}
+          <button className="size-8 grid place-items-center flex-[0_0_32px] text-ink rounded-[7px]
+            [:hover,:focus-visible]:text-accent-text [:hover,:focus-visible]:bg-soft [&_svg]:size-4" type="button" aria-label={t.revealFile}
             onClick={() => void action("reveal_file", { peer, id, outgoing })}>
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M2 12.5V4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v1" />
@@ -71,9 +71,9 @@ function Attachment({ message, chat, peer, t, action, view, fa }: { chat:string;
     </div>
     {transfer==="accepted" || sharedUpload
       ? <TransferMeter chat={chat} id={id} outgoing={outgoing} progress={message.progress} size={file.size} fa={fa} label={t.accepted} sharedUpload={sharedUpload}/>
-      : !ready && <div className="text-[12px] [color:var(--caption)] mx-0 my-2 [&_progress]:block [&_progress]:w-full [&_progress]:mt-1.5 [&_progress]:accent-accent">{t[transfer]}</div>}
-    {!ready && <div className="[&_.rt-Button]:min-h-[27px] [&_.rt-Button]:px-2 [&_.rt-Button]:rounded-[6px] [&_.rt-Button]:m-0 flex
-      flex-wrap items-center gap-[5px] [margin-block-start:7px] empty:hidden">
+      : !ready && <div className="text-[12px] text-(--caption) mx-0 my-2 [&_progress]:block [&_progress]:w-full [&_progress]:mt-1.5 [&_progress]:accent-accent">{t[transfer]}</div>}
+    {!ready && <div className="[&_.rt-Button]:min-h-6.75 [&_.rt-Button]:px-2 [&_.rt-Button]:rounded-md [&_.rt-Button]:m-0 flex
+      flex-wrap items-center gap-1.25 mbs-1.75 empty:hidden">
       {!outgoing && transfer === "offered" && <>
         <Button size="1" disabled={working} onClick={() => void decide("accepted")}>{t.accept}</Button>
         <Button size="1" variant="soft" color="gray" disabled={working} onClick={() => void decide("rejected")}>{t.reject}</Button>
@@ -279,32 +279,38 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     {panel && <MessageDialog calendar={calendar} panel={panel} peer={peer} t={t} language={settings.language} conversations={conversations}
       action={action} close={() => setPanel(undefined)} draft={draft} clear={() => onDraft("")}
       jump={(id, depth) => { setTarget(id); if (depth > messages.length) onLoad(depth + 20); }} />}
-    <header className="chat-header [&_.shared-icon]:size-10 [&_.avatar-wrap]:[--diameter:40px] [&_.back-button]:-ms-2
-      [@media(max-width:420px)]:gap-1 [@media(max-width:420px)]:px-2 flex items-center gap-3 bg-surface px-4
-      py-3 [border-bottom:1px_solid_var(--line)] flex-none">
-      {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
+    <header className="chat-header flex flex-none items-center gap-2 bg-surface px-2 py-2 [border-bottom:1px_solid_var(--line)]
+      [&_.shared-icon]:size-9 [&_.avatar-wrap]:[--diameter:36px] [&>button]:flex">
+      {onBack && <ToolButton label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
       {shared ? <button className="cursor-pointer rounded-[50%] focus-visible:[outline:none] focus-visible:opacity-75" type="button" aria-label={fa?"فایل‌ها و رسانه":"Files and media"} title={fa?"فایل‌ها و رسانه":"Files and media"} onClick={()=>setLibrary(true)}>
         {isPublic ? <span className="shared-icon size-11 grid place-items-center flex-none rounded-[14px] text-accent-text bg-soft [&_svg]:size-5" aria-hidden="true"><GlobeIcon /></span> : <GroupAvatar />}
       </button>
          : person && conversation && <button type="button" aria-label={t.info} className="cursor-pointer rounded-[50%] focus-visible:[outline:none] focus-visible:opacity-75" onClick={()=>setOption({kind:"profile",item:conversation})}><ProfileAvatar person={person} presence={presence} /></button>}
-      <div className="flex-1 grid min-w-0 gap-[3px]">
+      <div className="flex-1 grid grid-cols-1 min-w-0 leading-5">
         <div className="flex items-center gap-1.5 min-w-0"><strong className="truncate min-w-0 text-[15px] font-semibold" dir="auto">{title}</strong>
           {conversation?.muted && <span className="inline-flex flex-none text-muted [&_svg]:size-3.5" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
         </div>
-        <small className="truncate min-w-0 text-muted text-[13px] [@media(max-width:355px)]:text-[12px]">{conversation?.typing ? <TypingIndicator label={t.typing} /> : isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
+        <small className="truncate min-w-0 text-muted text-[12px] leading-4">{conversation?.typing ? <TypingIndicator label={t.typing} /> : isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
           : shared ? conversation?.roomMembers != null && `${conversation.roomMembers.toLocaleString(settings.language)} ${t.members}`
           : <>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</>}</small>
       </div>
-      <div className="[&_.rt-IconButton]:w-7 [&_.rt-IconButton]:h-7.5 [&_.rt-IconButton]:text-muted flex items-center gap-[3px]">
+      <div className="flex items-center">
         <ToolButton label={labels.search} onClick={() => setPanel({mode:"search"})}><MagnifyingGlassIcon /></ToolButton>
-        <ToolButton label={labels.pins} onClick={() => setPanel({mode:"pins"})}><DrawingPinIcon /></ToolButton>
-        <ToolButton label={labels.schedule} onClick={() => setPanel({mode:"schedule"})}><CalendarIcon /></ToolButton>
+        <div className={conversation ? "chat-tools flex" : "flex"}>
+          <ToolButton label={labels.pins} onClick={() => setPanel({mode:"pins"})}><DrawingPinIcon /></ToolButton>
+          <ToolButton label={labels.schedule} onClick={() => setPanel({mode:"schedule"})}><CalendarIcon /></ToolButton>
+        </div>
       </div>
       {conversation && <DropdownMenu.Root>
         <DropdownMenu.Trigger><ToolButton label={t.info}><DotsHorizontalIcon /></ToolButton></DropdownMenu.Trigger>
         <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={10}>
+          <DropdownMenu.Group className="chat-menu-tools">
+            <DropdownMenu.Item onSelect={() => setPanel({mode:"pins"})}><DrawingPinIcon />{labels.pins}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => setPanel({mode:"schedule"})}><CalendarIcon />{labels.schedule}</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+          </DropdownMenu.Group>
           {!shared && person && (person.personal.firstName || person.personal.lastName || person.personal.about) && <>
-            <div className="contact-details max-w-57.5 px-[9px] py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
+            <div className="contact-details max-w-57.5 px-2.25 py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
               <strong dir="auto">{[person.personal.firstName, person.personal.lastName].filter(Boolean).join(" ")}</strong>
               <div dir="auto">{person.personal.about}</div>
             </div>
@@ -335,17 +341,17 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     </header>
     {virtual.isScrolling && visible && messages[visible.index] && <span className="absolute z-3 top-19 left-1/2 transform-[translateX(-50%)] pointer-events-none bg-surface px-3 py-1
       [border:1px_solid_var(--line)] rounded-[18px] text-[12px] whitespace-nowrap">{date.format(messages[visible.index].time)}</span>}
-    <div ref={list} data-wallpaper={settings.wallpaper} className="data-[wallpaper=dots]:[background-image:radial-gradient(var(--control)_1px,transparent_1px)]
-      data-[wallpaper=dots]:[background-size:17px_17px]
-      data-[wallpaper=grid]:[background-image:linear-gradient(var(--line)_1px,transparent_1px),linear-gradient(90deg,var(--line)_1px,transparent_1px)]
-      data-[wallpaper=grid]:[background-size:28px_28px] data-[wallpaper=tint]:bg-soft
+    <div ref={list} data-wallpaper={settings.wallpaper} className="data-[wallpaper=dots]:bg-[radial-gradient(var(--control)_1px,transparent_1px)]
+      data-[wallpaper=dots]:bg-size-[17px_17px]
+      data-[wallpaper=grid]:bg-[linear-gradient(var(--line)_1px,transparent_1px),linear-gradient(90deg,var(--line)_1px,transparent_1px)]
+      data-[wallpaper=grid]:bg-size-[28px_28px] data-[wallpaper=tint]:bg-soft
       [@media(max-width:355px)]:px-3 flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] px-4.5" role="log" aria-label={t.chats} aria-live="off"
       onScroll={() => setShowJump(!virtual.isAtEnd(80))}>
       <div className="relative min-h-full flex flex-col" style={{ height: virtual.getTotalSize() }}>
       {!messages.length && <Empty type="chat" title={shared ? title : t.newChat}>
         {isPublic ? t.publicHint : shared ? t.roomEmpty : t.newChatBody}
       </Empty>}
-      {canLoad && <Button className="self-center flex-none [margin-block-start:12px]" size="1" variant="soft" onClick={() => onLoad()}>{t.loadOlder}</Button>}
+      {canLoad && <Button className="self-center flex-none mbs-3" size="1" variant="soft" onClick={() => onLoad()}>{t.loadOlder}</Button>}
       {rows.map(row => {
         const index = row.index;
         const message = messages[index];
@@ -365,27 +371,27 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
           : "max-w-[min(84%,470px)] [padding:9px_12px_6px]";
         const quote = message.reply ? messages.find(item => item.id === message.reply) : undefined;
         return <div key={String(row.key)} ref={virtual.measureElement} data-index={index}
-          style={{ transform: `translateY(${row.start}px)` }} className="motion-safe:data-[last=true]:[&_.bubble]:animate-[message-in_215ms_var(--ease)] absolute [inset:0_0_auto] flow-root" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
-          {newDay && <div className="text-muted text-center [margin:4px_0_15px] text-[12px] font-medium">{date.format(Date.now()) === label ? t.today : label}</div>}
-          {unreadStart===message.id && <div className="before:[content:''] before:h-[1px] before:bg-current before:flex-1 before:opacity-40 after:[content:'']
-            after:h-[1px] after:bg-current after:flex-1 after:opacity-40 flex items-center gap-2 text-accent-text
-            text-[12px] [margin-block:8px_14px]">{fa?"پیام‌های خوانده‌نشده":"Unread messages"}</div>}
-          <div className="message-row flex items-center gap-[5px] data-[outgoing=true]:flex-row-reverse" data-message={message.id} data-outgoing={message.outgoing}
+          style={{ transform: `translateY(${row.start}px)` }} className="motion-safe:data-[last=true]:[&_.bubble]:animate-[message-in_215ms_var(--ease)] absolute inset-[0_0_auto] flow-root" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
+          {newDay && <div className="text-muted text-center m-[4px_0_15px] text-[12px] font-medium">{date.format(Date.now()) === label ? t.today : label}</div>}
+          {unreadStart===message.id && <div className="before:[content:''] before:h-px before:bg-current before:flex-1 before:opacity-40 after:[content:'']
+            after:h-px after:bg-current after:flex-1 after:opacity-40 flex items-center gap-2 text-accent-text
+            text-[12px] my-[8px_14px]">{fa?"پیام‌های خوانده‌نشده":"Unread messages"}</div>}
+          <div className="message-row flex items-center gap-1.25 data-[outgoing=true]:flex-row-reverse" data-message={message.id} data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
             <MessageMenu t={t} m={message} language={settings.language} reply={reply} react={change}
               open={mode => setPanel({mode,message})}>
             <article data-highlight={highlight === message.id} tabIndex={0}
               className={`bubble ${messageBubble} ${bubbleColor} ${bubbleSize} ${message.outgoing ? "rounded-ee-[5px]" : "rounded-es-[5px]"} data-[highlight=true]:[outline:2px_solid_currentColor] data-[highlight=true]:[box-shadow:0_0_0_5px_var(--ring)]`}>
-              {shared && !message.outgoing && message.author && <bdi className="block text-accent-text text-[12px] font-[650] [margin-block-end:2px]">{message.author}</bdi>}
-              {quote && <blockquote className="truncate [margin:1px_0_7px] px-2 py-[5px] [border-inline-start:2px_solid_currentColor] text-(--caption) text-[13px]" dir="auto">{quote.text || quote.file?.name}</blockquote>}
+              {shared && !message.outgoing && message.author && <bdi className="block text-accent-text text-[12px] font-[650] mbe-0.5">{message.author}</bdi>}
+              {quote && <blockquote className="truncate m-[1px_0_7px] px-2 py-1.25 [border-inline-start:2px_solid_currentColor] text-(--caption) text-[13px]" dir="auto">{quote.text || quote.file?.name}</blockquote>}
               {!message.file && message.text && <p className={messageText} data-size={settings.messageSize} dir="auto">{message.text}</p>}
               {message.file && <Attachment chat={peer} fa={fa} view={()=>setGallery(message.id)} message={message} peer={message.peer} t={t} action={action} />}
-              {message.reactions.length > 0 && <div className="flex items-center gap-[3px] flex-wrap mt-[5px]">{message.reactions.map(r =>
-                <button className="px-1.5 py-0.5 rounded-[12px] text-[12px] [background:color-mix(in_srgb,currentColor_12%,transparent)]
+              {message.reactions.length > 0 && <div className="flex items-center gap-0.75 flex-wrap mt-1.25">{message.reactions.map(r =>
+                <button className="px-1.5 py-0.5 rounded-xl text-[12px] [background:color-mix(in_srgb,currentColor_12%,transparent)]
                   aria-pressed:[outline:2px_solid_currentColor]" key={r.emoji} aria-pressed={r.mine} onClick={() => change("react",r.emoji)}>{r.emoji} {r.count.toLocaleString(settings.language)}</button>)}</div>}
               <footer className={messageFooter}>{message.pinned && <DrawingPinIcon />}{message.edited && <span>{labels.edited}</span>}{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
                 {!shared && message.outgoing && <span className={message.file
-                  ? "inline-flex data-[receipt=delivered]:text-muted data-[receipt=read]:text-[#19763f] [[data-theme=dark]_&]:data-[receipt=read]:text-[#8af3ad]"
+                  ? "inline-flex data-[receipt=delivered]:text-muted data-[receipt=read]:text-[#19763f] in-data-[theme=dark]:data-[receipt=read]:text-[#8af3ad]"
                   : "inline-flex data-[receipt=delivered]:text-[#d3d8e6] data-[receipt=read]:text-[#8af3ad]"} data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
                   {message.delivery === "read" ? (
                     <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"
@@ -397,8 +403,8 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
               </footer>
             </article>
             </MessageMenu>
-            <button type="button" className="[&_svg]:size-3.5 [.message-row:hover>&]:opacity-100 size-6.5 grid place-items-center [flex:0_0_26px]
-              text-muted rounded-[6px] opacity-0 hover:bg-subtle hover:text-ink focus-visible:bg-subtle
+            <button type="button" className="[&_svg]:size-3.5 [.message-row:hover>&]:opacity-100 size-6.5 grid place-items-center flex-[0_0_26px]
+              text-muted rounded-md opacity-0 hover:bg-subtle hover:text-ink focus-visible:bg-subtle
               focus-visible:text-ink focus-visible:opacity-100" aria-label={t.reply} title={t.reply}
               onClick={reply}><ArrowTopLeftIcon aria-hidden="true" /></button>
           </div>
@@ -407,27 +413,27 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       </div>
     </div>
     {showJump && <div className="relative z-1">
-      <ToolButton className="absolute! bottom-2.5 end-[17px] rounded-[50%]! bg-surface! text-accent-text! [box-shadow:0_2px_9px_#0e14392e]" label={t.jump} onClick={() => virtual.scrollToEnd({
+      <ToolButton className="absolute! bottom-2.5 inset-e-4.25 rounded-[50%]! bg-surface! text-accent-text! [box-shadow:0_2px_9px_#0e14392e]" label={t.jump} onClick={() => virtual.scrollToEnd({
         behavior: virtual.getDistanceFromEnd() > (list.current?.clientHeight ?? 0) || settings.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       })}><ArrowDownIcon /></ToolButton>
     </div>}
-    <form className="composer [&_.inline-error]:[margin:4px_6px_6px] [&_.inline-error]:text-start
-      [@media(max-width:355px)]:[margin:0_8px_8px] [@media(max-width:355px)]:p-[5px] [--composer-control:38px]
-      flex-none min-w-0 [margin:0_12px_12px] p-1.5 [border:1px_solid_var(--line)] rounded-[15px] bg-surface
+    <form className="composer [&_.inline-error]:m-[4px_6px_6px] [&_.inline-error]:text-start
+      [@media(max-width:355px)]:m-[0_8px_8px] [@media(max-width:355px)]:p-1.25 [--composer-control:38px]
+      flex-none min-w-0 m-[0_12px_12px] p-1.5 [border:1px_solid_var(--line)] rounded-[15px] bg-surface
       [box-shadow:0_2px_5px_#10193a0a] focus-within:border-accent-text" onSubmit={event => { event.preventDefault(); void send(); }}>
       {pasteFailed && <button type="button" className="inline-error" onClick={() => setPasteFailed(false)}>{t.failed} ×</button>}
-      {responding && <div className="flex gap-[7px] items-center [margin:3px_4px_8px] [border-inline-start:3px_solid_var(--accent)] px-2
+      {responding && <div className="flex gap-1.75 items-center m-[3px_4px_8px] [border-inline-start:3px_solid_var(--accent)] px-2
         text-[13px] text-muted motion-safe:animate-[enter_230ms_var(--ease)]"><span>{t.reply}</span><bdi className="truncate flex-1">{responding.text || responding.file?.name}</bdi>
         <ToolButton label={t.close} onClick={() => setResponding(null)}><Cross2Icon /></ToolButton>
       </div>}
       {tooLong && <div className="inline-error" role="alert">{t.longMessage}</div>}
-      {alone && <div className="[margin:3px_6px_6px] text-muted text-[13px]" role="status">{t.noAvailable}</div>}
-      <div className="composer-row [&_img]:w-[23px] motion-safe:[&_img]:[transition:transform_230ms_var(--ease)]
+      {alone && <div className="m-[3px_6px_6px] text-muted text-[13px]" role="status">{t.noAvailable}</div>}
+      <div className="composer-row [&_img]:w-5.75 motion-safe:[&_img]:[transition:transform_230ms_var(--ease)]
         motion-safe:[&_button:hover_img]:transform-[translateY(-2px)_scale(1.07)] grid
         grid-cols-[var(--composer-control)_minmax(0,1fr)_repeat(2,var(--composer-control))] [align-items:end]
         gap-1">
         <ToolButton label={t.attach} disabled={attaching || alone} onClick={attach}><img src="/art/folder.png" alt="" /></ToolButton>
-        <textarea className="[[dir=rtl]_&:placeholder-shown]:[direction:rtl] block min-w-0 w-full min-h-[var(--composer-control)]
+        <textarea className="[[dir=rtl]_&:placeholder-shown]:[direction:rtl] block min-w-0 w-full min-h-(--composer-control)
           max-h-[min(134px,34vh)] text-[14px] leading-5.5 field-sizing-content overflow-y-auto resize-none px-2.5
           py-2 bg-subtle text-ink [border:0] rounded-[9px] [outline:none]" ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
           onPaste={async event => {
@@ -499,7 +505,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       <AlertDialog.Content className="recipient-dialog" maxWidth="380px">
         <AlertDialog.Title>{confirm === "delete" ? t.deleteRoom : t.leaveRoom}</AlertDialog.Title>
         <AlertDialog.Description size="2">{confirm === "delete" ? t.deleteRoomHint : t.leaveRoomHint}</AlertDialog.Description>
-        <div className="grid gap-3 [margin-block-start:16px] [&_.inline-error]:m-0 [&_.inline-error]:text-start">
+        <div className="grid gap-3 mbs-4 [&_.inline-error]:m-0 [&_.inline-error]:text-start">
           {manageError && <p className="inline-error" role="alert">{t.failed}</p>}
           <div className="flex items-center gap-2 [justify-content:end]">
             <AlertDialog.Cancel><Button color="gray" variant="soft" disabled={managing}>{t.close}</Button></AlertDialog.Cancel>
@@ -515,7 +521,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         </div>
       </AlertDialog.Content>
     </AlertDialog.Root>}
-    {dragging && <div className="absolute z-3 inset-[9px] grid place-items-center bg-soft text-accent-text
+    {dragging && <div className="absolute z-3 inset-2.25 grid place-items-center bg-soft text-accent-text
       [border:2px_dashed_var(--accent)] rounded-[13px] pointer-events-none font-semibold">{t.drop}</div>}
   </section>;
 }

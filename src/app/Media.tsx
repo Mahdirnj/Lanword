@@ -66,7 +66,7 @@ export function EmojiPicker({fa,pick}:{fa:boolean;pick:(emoji:string)=>void}){
   const frequent=matches.filter(e=>counts[e]).sort((a,b)=>counts[b]-counts[a]).slice(0,7);
   function grid(items:string[]){
     return <div className="emoji-grid grid grid-cols-[repeat(7,1fr)] gap-0.5">{items.map(emoji=><button className="motion-safe:[transition:transform_230ms_var(--ease)]
-      motion-safe:hover:transform-[translateY(-2px)_scale(1.07)] w-8 h-8.5 rounded-[8px]
+      motion-safe:hover:transform-[translateY(-2px)_scale(1.07)] w-8 h-8.5 rounded-lg
       [font:20px_'Segoe_UI_Emoji',sans-serif] hover:bg-soft" type="button" key={emoji} onClick={()=>{
       pick(emoji);
       const next={...counts,[emoji]:(counts[emoji]||0)+1};

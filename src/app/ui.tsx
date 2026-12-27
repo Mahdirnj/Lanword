@@ -18,7 +18,7 @@ const presets = Object.values(import.meta.glob<string>("../../src-tauri/assets/a
 }));
 
 export function TypingIndicator({ label }: { label: string }) {
-  return <span className="[&_i]:size-[3px] [&_i]:rounded-[50%] [&_i]:bg-current
+  return <span className="[&_i]:size-0.75 [&_i]:rounded-[50%] [&_i]:bg-current
     motion-safe:[&_i]:animate-[typing-dot_1.1s_ease-in-out_infinite]
     motion-safe:[&_i:nth-child(2)]:[animation-delay:130ms]
     motion-safe:[&_i:nth-child(3)]:[animation-delay:260ms] text-accent-text font-medium" role="status">{label}<span className="inline-flex gap-0.5 ms-1" aria-hidden="true"><i /><i /><i /></span></span>;
@@ -43,13 +43,13 @@ export function ProfileAvatar({ person, presence }: {
 }) {
   const color = colors[person.avatar] ?? colors[0];
   const initial = Array.from(person.name.trim())[0]?.toLocaleUpperCase();
-  return <span className={`avatar-wrap size-[var(--diameter)] [--diameter:44px] relative inline-flex flex-none ${color}`}>
+  return <span className={`avatar-wrap size-(--diameter) [--diameter:44px] relative inline-flex flex-none ${color}`}>
     {person.photo ? <img className="size-full rounded-[50%] object-cover" src={person.photo} draggable={false} alt="" /> :
       <span className="[&_svg]:size-[48%] size-full rounded-[50%] object-cover grid place-items-center
-        [background:linear-gradient(155deg,var(--top),var(--base)_92%)] text-[length:calc(var(--diameter)_*_.43)]
+        [background:linear-gradient(155deg,var(--top),var(--base)_92%)] text-[calc(var(--diameter)*0.43)]
         leading-none font-semibold text-white [text-shadow:0_1px_2px_#18203c24]
         [box-shadow:inset_0_1px_1px_#ffffff42,inset_0_-1px_2px_#12204820]" aria-hidden="true">{initial || <PersonIcon />}</span>}
-    {presence && <span className={`avatar-presence ${presenceDot} size-[13px] absolute end-0 [inset-block-end:0] [border:2px_solid_var(--surface)]`} data-status={presence} aria-hidden="true" />}
+    {presence && <span className={`avatar-presence ${presenceDot} size-3.25 absolute inset-e-0 inset-be-0 [border:2px_solid_var(--surface)]`} data-status={presence} aria-hidden="true" />}
   </span>;
 }
 
@@ -60,16 +60,16 @@ export const ToolButton = forwardRef<ElementRef<typeof IconButton>, ComponentPro
 );
 
 export function Brand() {
-  return <span className="select-none inline-flex gap-[7px] items-center [font:700_21px/1_'Segoe_UI_Variable','Segoe_UI',sans-serif] tracking-[-.8px]" dir="ltr"><img className="size-9.5 -ml-1" src="/art/brand.png" alt="" />Lanword</span>;
+  return <span className="select-none inline-flex gap-1.75 items-center [font:700_21px/1_'Segoe_UI_Variable','Segoe_UI',sans-serif] tracking-[-.8px]" dir="ltr"><img className="size-9.5 -ml-1" src="/art/brand.png" alt="" />Lanword</span>;
 }
 
 export function Empty({ type, title, children }: { type: "chat" | "search"; title: string; children: ReactNode }) {
   return (
-    <div className="[@media(max-height:500px)]:p-2 flex-1 min-h-min grid content-center justify-items-center text-center [padding:16px_21px_30px]">
+    <div className="[@media(max-height:500px)]:p-2 flex-1 min-h-min grid content-center justify-items-center text-center p-[16px_21px_30px]">
       <div className="motion-safe:animate-[icon-in_390ms_var(--ease)]" aria-hidden="true">
-        <img className="size-[99px] [filter:drop-shadow(0_7px_6px_#4252ab1e)] [@media(max-height:500px)]:size-16.5" src={`/art/${type}.png`} alt="" />
+        <img className="size-24.75 filter-[drop-shadow(0_7px_6px_#4252ab1e)] [@media(max-height:500px)]:size-16.5" src={`/art/${type}.png`} alt="" />
       </div>
-      <h2 className="text-[18px] leading-[1.4] [margin:12px_0_5px] font-[650]">{title}</h2><p className="m-0 text-muted text-[14px] max-w-[28ch] leading-[1.55] text-balance">{children}</p>
+      <h2 className="text-[18px] leading-[1.4] m-[12px_0_5px] font-[650]">{title}</h2><p className="m-0 text-muted text-[14px] max-w-[28ch] leading-[1.55] text-balance">{children}</p>
     </div>
   );
 }
@@ -79,17 +79,17 @@ export function AvatarChoices({ value, onChange }: {
 }) {
   const t = strings[value.language];
   const [initials, setInitials] = useState(false);
-  return <div className="avatar-gallery col-span-full [padding:9px_16px_12px] bg-canvas rounded-[14px]">
+  return <div className="avatar-gallery col-span-full p-[9px_16px_12px] bg-canvas rounded-[14px]">
     <div className="flex items-center justify-between gap-1.5 flex-wrap">
       <strong className="block text-[13px] font-semibold">{t.avatar}</strong>
-      <div className="flex gap-0.5 p-[3px] rounded-[9px] bg-line" role="group" aria-label={t.avatar}>
-        <button className="text-[12px] px-[11px] py-1 rounded-[6px] text-muted aria-pressed:bg-surface aria-pressed:text-accent-text
+      <div className="flex gap-0.5 p-0.75 rounded-[9px] bg-line" role="group" aria-label={t.avatar}>
+        <button className="text-[12px] px-2.75 py-1 rounded-md text-muted aria-pressed:bg-surface aria-pressed:text-accent-text
           aria-pressed:[box-shadow:0_1px_3px_#1015481a]" type="button" aria-pressed={!initials} onClick={() => setInitials(false)}>{t.pictures}</button>
-        <button className="text-[12px] px-[11px] py-1 rounded-[6px] text-muted aria-pressed:bg-surface aria-pressed:text-accent-text
+        <button className="text-[12px] px-2.75 py-1 rounded-md text-muted aria-pressed:bg-surface aria-pressed:text-accent-text
           aria-pressed:[box-shadow:0_1px_3px_#1015481a]" type="button" aria-pressed={initials} onClick={() => setInitials(true)}>{t.initials}</button>
       </div>
     </div>
-    <div className="avatars grid grid-cols-[repeat(6,minmax(0,1fr))] gap-2.5 justify-items-center mt-2.5" role="group" aria-label={initials ? t.initials : t.pictures}>
+    <div className="avatars grid grid-cols-6 gap-2.5 justify-items-center mt-2.5" role="group" aria-label={initials ? t.initials : t.pictures}>
       {(initials ? t.characters : t.presetNames).map((name, index) => {
         const photo = initials ? null : presets[index];
         const avatar = initials ? index : value.avatar;
@@ -98,11 +98,11 @@ export function AvatarChoices({ value, onChange }: {
           [&_.avatar-wrap]:h-auto [&_.avatar-wrap]:aspect-square [&_.avatar-wrap]:[--diameter:clamp(30px,10vw,43px)]
           motion-safe:[transition:transform_230ms_var(--ease)] motion-safe:hover:transform-[translateY(-2px)]
           motion-safe:active:transform-[scale(.94)] hover:[outline:2px_solid_var(--control)]
-          hover:[outline-offset:2px] w-full max-w-12 relative flex rounded-[50%]
-          aria-pressed:[outline:2px_solid_var(--accent-text)] aria-pressed:[outline-offset:2px]"
+          hover:outline-offset-2 w-full max-w-12 relative flex rounded-[50%]
+          aria-pressed:[outline:2px_solid_var(--accent-text)] aria-pressed:outline-offset-2"
           aria-label={name} title={name} aria-pressed={selected} onClick={() => onChange(avatar, photo)}>
           <ProfileAvatar person={{ avatar, photo, name: value.name }} />
-          {selected && <span className="[&_svg]:size-3 size-[17px] absolute end-[-3px] -bottom-0.5 bg-accent text-white grid place-items-center
+          {selected && <span className="[&_svg]:size-3 size-4.25 absolute -inset-e-0.75 -bottom-0.5 bg-accent text-white grid place-items-center
             [border:2px_solid_var(--surface)] rounded-[50%]"><CheckIcon /></span>}
         </button>;
       })}

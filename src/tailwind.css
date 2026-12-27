@@ -101,6 +101,14 @@ img { @apply block [-webkit-user-drag:none]; }
 
 :where(.radix-themes) .rt-IconButton { @apply size-8.5 m-0 rounded-[10px] text-muted; }
 :where(.rt-IconButton) > svg { @apply size-4.5; }
+.chat-header .rt-IconButton { @apply size-8 p-0; }
+@media (width <= 420px) {
+  .chat-header { @apply gap-1 px-1; }
+  .chat-header .chat-tools { display: none; }
+}
+@media (width > 420px) {
+  .radix-themes .chat-menu-tools { display: none; }
+}
 .rt-IconButton.gear { @apply size-9.5 -me-1; }
 .rt-Button.primary, .rt-Button.send-button { @apply bg-accent text-white font-semibold rounded-[10px] [box-shadow:inset_0_1px_0_#ffffff35,inset_0_-1px_1px_#18248b55,0_2px_4px_#172b7314]; }
 .rt-Button.primary:enabled:hover, .rt-Button.send-button:enabled:hover { @apply bg-[#354acb]; }

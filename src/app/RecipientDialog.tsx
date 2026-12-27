@@ -57,7 +57,7 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
     <Dialog.Content className="recipient-dialog" maxWidth="420px">
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Description size="2">{broadcast ? t.broadcastHint : room ? t.editRoomHint : t.roomHint}</Dialog.Description>
-      <form className="grid gap-3 [margin-block-start:16px] [&_.inline-error]:m-0 [&_.inline-error]:text-start" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <form className="grid gap-3 mbs-4 [&_.inline-error]:m-0 [&_.inline-error]:text-start" onSubmit={event => { event.preventDefault(); void submit(); }}>
         {broadcast
           ? <TextArea aria-label={t.compose} placeholder={t.compose} dir="auto" rows={3}
               value={text} readOnly={busy} onChange={event => setText(event.target.value)} />
@@ -72,10 +72,10 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
           </label> : <strong>{t.selectPeople}</strong>}
           <small aria-live="polite">{count.toLocaleString(language)} {t.selected}</small>
         </div>
-        {!roster.length ? <p className="m-0 text-muted text-[13px] p-2.5 rounded-[8px] bg-subtle">{t.noAvailable}</p> :
+        {!roster.length ? <p className="m-0 text-muted text-[13px] p-2.5 rounded-lg bg-subtle">{t.noAvailable}</p> :
           <div className="max-h-[min(185px,29vh)] overflow-y-auto [border:1px_solid_var(--line)] rounded-[10px]" role="group" aria-label={t.selectPeople}>
-            {roster.map(({ contact, presence }) => <label key={contact.id} className="[&+&]:[border-block-start:1px_solid_var(--line)] has-[[data-disabled]]:cursor-default
-              [&_.avatar-wrap]:[--diameter:29px] [&_.avatar-presence]:size-2.5 flex items-center gap-2 px-2.5 py-[7px]
+            {roster.map(({ contact, presence }) => <label key={contact.id} className="[&+&]:[border-block-start:1px_solid_var(--line)] has-data-disabled:cursor-default
+              [&_.avatar-wrap]:[--diameter:29px] [&_.avatar-presence]:size-2.5 flex items-center gap-2 px-2.5 py-1.75
               cursor-pointer hover:bg-subtle focus-within:bg-subtle">
               <Checkbox checked={everyone || selection.includes(contact.id)} disabled={everyone || busy}
                 onCheckedChange={checked => setSelected(current => checked
@@ -87,7 +87,7 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
               </span>
             </label>)}
           </div>}
-        {changed && <div className="m-0 text-muted text-[13px] grid [justify-items:start] gap-[5px]" role="status">
+        {changed && <div className="m-0 text-muted text-[13px] grid justify-items-start gap-1.25" role="status">
           {t.recipientsChanged}
           <Button type="button" size="1" variant="soft" disabled={busy} onClick={() => {
             setSelected(availableSelection);

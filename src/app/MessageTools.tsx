@@ -24,7 +24,7 @@ export function MessageMenu({ children, m, language, reply, open, react, t }: {
   return <ContextMenu.Root>
     <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
     <CompactMenu>
-      <div className="reaction-picker [&_[role=menuitem]]:p-[3px] [&_[role=menuitem]]:text-[17px] flex items-center gap-[3px]">{["👍","❤️","😂","👏","😮","😢","🙏","🔥"].map(emoji =>
+      <div className="reaction-picker **:[[role=menuitem]]:p-0.75 **:[[role=menuitem]]:text-[17px] flex items-center gap-0.75">{["👍","❤️","😂","👏","😮","😢","🙏","🔥"].map(emoji =>
         <ContextMenu.Item key={emoji} onSelect={() => react("react", emoji)}>{emoji}</ContextMenu.Item>)}</div>
       <ContextMenu.Separator />
       <ContextMenu.Item onSelect={reply}>{t.reply}</ContextMenu.Item>
@@ -100,7 +100,7 @@ export function MessageDialog({ panel, peer, calendar, language, t, conversation
       {["search","pins","forward"].includes(mode) && <TextField.Root autoFocus placeholder={l[mode]} value={text} onChange={e => setText(e.target.value)} />}
       {(mode === "schedule" || mode === "edit") && <TextArea autoFocus dir="auto" rows={4} maxLength={12000} value={text} onChange={e => setText(e.target.value)} />}
       {mode === "schedule" && <>
-        <input aria-label={l.schedule} className="bg-surface text-ink [border:1px_solid_var(--line)] p-2 rounded-[6px] my-2.5" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} />
+        <input aria-label={l.schedule} className="bg-surface text-ink [border:1px_solid_var(--line)] p-2 rounded-md my-2.5" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} />
         <small>{l.scheduleHint}</small>
       </>}
       {mode === "paste" && <img className="max-w-full max-h-[45vh] object-contain" src={panel.image} alt={l.paste} />}

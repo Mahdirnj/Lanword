@@ -56,7 +56,7 @@ export function SoundSettings({ sounds, change, t }: {
       const active = previewing === sound;
       return <div key={sound} className="[&+&]:[border-top:1px_solid_var(--line)] [&:has(:disabled[role=switch])_label]:cursor-default
         [&:has(:disabled[role=switch])_label]:text-muted [&>button]:shrink-0 flex items-center gap-3 min-h-11.5">
-        <IconButton type="button" className="size-7.5! rounded-[50%]! flex-none text-accent-text! [&.rt-variant-solid]:text-white! [&_svg]:size-[15px] [&_svg]:pointer-events-none" radius="full" variant={active ? "solid" : "soft"}
+        <IconButton type="button" className="size-7.5! rounded-[50%]! flex-none text-accent-text! [&.rt-variant-solid]:text-white! [&_svg]:size-3.75 [&_svg]:pointer-events-none" radius="full" variant={active ? "solid" : "soft"}
           title={t.previewSound} aria-label={t.previewSound + " · " + label}
           onClick={() => void preview(sound)}>
           {active ? <SpeakerLoudIcon /> : <PlayIcon />}

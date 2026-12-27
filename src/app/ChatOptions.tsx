@@ -47,12 +47,12 @@ export function ChatOptionDialog({ option, close, fa, t, calendar }: { calendar?
     <Dialog.Content maxWidth={kind==="profile"?"430px":"350px"} aria-describedby={undefined}>
       <Dialog.Title size="4">{kind === "profile" ? t.info : kind === "mute" ? t.mute : fa ? "حذف چت" : "Delete chat"}</Dialog.Title>
       <div className="person-summary [&_.avatar-wrap]:[--diameter:54px] [&_small]:text-muted [&_small]:block flex items-center
-        gap-3 [padding-block:10px_18px] wrap-anywhere">
+        gap-3 py-[10px_18px] wrap-anywhere">
         {item.roomMembers == null && <ProfileAvatar person={person} presence={item.presence} />}
         <div><strong dir="auto">{person.name || t.chatRoom}</strong>
           {person.username && <small><bdi>{person.username}</bdi> · {t[item.presence]}</small>}</div>
       </div>
-      {kind === "profile" && <div className="contact-details max-w-57.5 px-[9px] py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
+      {kind === "profile" && <div className="contact-details max-w-57.5 px-2.25 py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
         <bdi>{[person.personal.firstName,person.personal.lastName].join(" ")}</bdi>
         <p dir="auto">{person.personal.about}</p>
       </div>}

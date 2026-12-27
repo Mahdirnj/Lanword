@@ -31,14 +31,14 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
 }) {
   const [photoError, setPhotoError] = useState(false);
   const [uploading, setUploading] = useState(false);
-  return <div className="profile-editor [.settings-body_&]:grid [.settings-body_&]:grid-cols-[auto_minmax(0,1fr)]
-    [.settings-body_&]:items-center [.settings-body_&]:[gap:12px_21px] [&_.inline-error]:col-span-full
+  return <div className="profile-editor in-[.settings-body]:grid in-[.settings-body]:grid-cols-[auto_minmax(0,1fr)]
+    in-[.settings-body]:items-center in-[.settings-body]:gap-[12px_21px] [&_.inline-error]:col-span-full
     [&_.inline-error]:order-2">
-    <div className="[.settings-body_&]:m-0 [.settings-body_&_.avatar-wrap]:[--diameter:78px]
+    <div className="in-[.settings-body]:m-0 [.settings-body_&_.avatar-wrap]:[--diameter:78px]
       [&_.avatar-wrap]:[--diameter:90px] relative self-center w-fit mx-auto my-0 flex">
       <ProfileAvatar person={{ ...value, name: value.name || username }} />
-      <label className="[&_svg]:size-4 focus-within:[outline:2px_solid_var(--ring)] focus-within:[outline-offset:2px] size-[33px]
-        absolute end-[-3px] bottom-[-1px] rounded-[50%] overflow-hidden grid place-items-center text-ink bg-subtle
+      <label className="[&_svg]:size-4 focus-within:[outline:2px_solid_var(--ring)] focus-within:outline-offset-2 size-8.25
+        absolute -inset-e-0.75 -bottom-px rounded-[50%] overflow-hidden grid place-items-center text-ink bg-subtle
         [border:3px_solid_var(--surface)] [box-shadow:0_2px_4px_#10154817] cursor-pointer hover:text-accent-text
         hover:bg-soft" title={t.choosePhoto}>
         <CameraIcon />
@@ -54,7 +54,7 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
       </label>
     </div>
     {photoError && <p className="inline-error" role="alert">{t.avatarError}</p>}
-    {welcome && <div className="text-center [margin:18px_0_23px]"><h1 className="text-[25px] leading-[1.3] tracking-[-.7px] rtl:[letter-spacing:normal] [margin:0_0_7px]">{t.welcome}</h1><p className="mx-auto my-0 max-w-[32ch] text-muted text-[14px] leading-[1.5] text-balance">{t.welcomeBody}</p></div>}
+    {welcome && <div className="text-center m-[18px_0_23px]"><h1 className="text-[25px] leading-[1.3] tracking-[-.7px] rtl:tracking-[normal] m-[0_0_7px]">{t.welcome}</h1><p className="mx-auto my-0 max-w-[32ch] text-muted text-[14px] leading-normal text-balance">{t.welcomeBody}</p></div>}
     <div className="min-w-0">
       <label className="block text-[13px] font-semibold">{t.displayName}
         <TextField.Root className="name-field" size="3" placeholder={t.nameHint} required maxLength={60}
@@ -62,7 +62,7 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
           <TextField.Slot><PersonIcon /></TextField.Slot>
         </TextField.Root>
       </label>
-      <div className="select-none flex items-center gap-1.5 text-muted [margin-block-start:10px] text-[12px]"><LaptopIcon />{t.windowsUser}<bdi className="truncate text-ink font-medium" title={username}>{username}</bdi></div>
+      <div className="select-none flex items-center gap-1.5 text-muted mbs-2.5 text-[12px]"><LaptopIcon />{t.windowsUser}<bdi className="truncate text-ink font-medium" title={username}>{username}</bdi></div>
     </div>
     <AvatarChoices value={{ ...value, name: value.name || username }}
       onChange={(avatar, photo) => { patch({ avatar, photo }); setPhotoError(false); }} />
@@ -87,9 +87,9 @@ export function Onboarding({ snapshot, language, onLanguage, onSave }: {
   const [value, setValue] = useState(snapshot.settings);
   const [busy, setBusy] = useState(false);
   const t = strings[language];
-  return <main className="[&_.appbar]:px-[23px] [&_.avatar-gallery]:mt-4 [&_.avatar-gallery]:px-2.5 [&_.avatars]:gap-[9px] flex-1 flex flex-col overflow-auto">
-    <header className="appbar flex items-center gap-3 flex-none min-h-17 [padding:14px_19px_12px] justify-between
-      [@media(max-height:500px)]:min-h-[53px] [@media(max-height:500px)]:py-1.5">
+  return <main className="[&_.appbar]:px-5.75 [&_.avatar-gallery]:mt-4 [&_.avatar-gallery]:px-2.5 [&_.avatars]:gap-2.25 flex-1 flex flex-col overflow-auto">
+    <header className="appbar flex items-center gap-3 flex-none min-h-17 p-[14px_19px_12px] justify-between
+      [@media(max-height:500px)]:min-h-13.25 [@media(max-height:500px)]:py-1.5">
       <Brand />
       <LanguageSelect language={language} onChange={onLanguage} label={t.language} />
     </header>
@@ -101,7 +101,7 @@ export function Onboarding({ snapshot, language, onLanguage, onSave }: {
     }}>
       <ProfileFields welcome value={{ ...value, language }} username={snapshot.username} t={t}
         patch={fields => setValue(current => ({ ...current, ...fields }))} />
-      <Button className="primary [&.rt-Button]:w-full [&.rt-Button]:h-11.5 [&.rt-Button]:[margin-block-start:28px]" size="3" type="submit" loading={busy} disabled={!value.name.trim() || busy}>
+      <Button className="primary [&.rt-Button]:w-full [&.rt-Button]:h-11.5 [&.rt-Button]:mbs-7" size="3" type="submit" loading={busy} disabled={!value.name.trim() || busy}>
         {t.start}<ArrowRightIcon className="forward" />
       </Button>
     </form>
