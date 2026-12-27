@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { EmojiPicker } from "./Media";
+import { ChatGallery, RoomLibrary, fileSize } from "./FileTabs";
+import { TransferMeter } from "./TransferMeter";
+import { ChatOptionDialog, type ChatOption } from "./ChatOptions";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AlertDialog, Button, DropdownMenu, Popover, Tooltip } from "@radix-ui/themes";
@@ -15,9 +19,7 @@ import { MagnifyingGlassIcon, DrawingPinIcon, CalendarIcon } from "@radix-ui/rea
 import { RecipientDialog } from "./RecipientDialog";
 
 type Action = (command: string, args?: Record<string, unknown>, notice?: string) => Promise<boolean>;
-const emojis = ["😀", "😊", "😂", "🙂", "😉", "😍", "🤔", "😅", "😮", "😎", "😢", "🙏", "👍", "👏", "🙌", "🤝", "💚", "❤️", "✨", "🎉", "🔥", "💯", "✅", "👀", "💡", "📌", "☕", "🌿"];
-
-function Attachment({ message, peer, t, action }: { message: Message; peer: string; t: Strings; action: Action }) {
+function Attachment({ message, chat, peer, t, action, view, fa }: { chat:string; fa:boolean; view:()=>void; message: Message; peer: string; t: Strings; action: Action }) {
   const [image, setImage] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const { file, transfer, outgoing, id } = message;
@@ -31,9 +33,8 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
     return () => { active = false; };
   }, [canPreview, peer, id, outgoing]);
   if (!file || !transfer) return null;
-  const percent = Math.floor(message.progress * 100 / Math.max(file.size, 1));
-  const size = file.size < 1024 ? `${file.size} B` : file.size < 1024 ** 2
-    ? `${(file.size / 1024).toFixed(1)} KB` : `${(file.size / 1024 ** 2).toFixed(1)} MB`;
+  const sharedUpload = outgoing && (chat === PUBLIC_CHAT || chat.startsWith("room-"));
+  const size = fileSize(file.size);
   const decide = async (decision: string) => {
     setWorking(true);
     try { await action("decide_file", { peer, id, outgoing, decision }); } finally { setWorking(false); }
@@ -42,7 +43,7 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
   return <div className="attachment" data-ready={ready} onDoubleClick={event => {
     if (ready && !(event.target as Element).closest("button")) open();
   }}>
-    {image && <img className="image-preview" src={image} alt={file.name} />}
+    {image && <button className="view-image" type="button" onClick={view}><img className="image-preview" src={image} alt={file.name} /></button>}
     <div className="attachment-heading">
       <span className="file-icon"><FileIcon /></span>
       <div className="attachment-details">
@@ -66,10 +67,9 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
         </Tooltip>
       </div>}
     </div>
-    {!ready && <div className="transfer-state">
-      <span>{t[transfer]}{transfer === "accepted" && <> · <bdi>{percent}%</bdi></>}</span>
-      {transfer === "accepted" && <progress aria-label={t.accepted} max={Math.max(1, file.size)} value={message.progress} />}
-    </div>}
+    {transfer==="accepted" || sharedUpload
+      ? <TransferMeter chat={chat} id={id} outgoing={outgoing} progress={message.progress} size={file.size} fa={fa} label={t.accepted} sharedUpload={sharedUpload}/>
+      : !ready && <div className="transfer-state">{t[transfer]}</div>}
     {!ready && <div className="attachment-actions">
       {!outgoing && transfer === "offered" && <>
         <Button size="1" disabled={working} onClick={() => void decide("accepted")}>{t.accept}</Button>
@@ -105,14 +105,25 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   const [sending, setSending] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [option,setOption]=useState<ChatOption>();
+  const [library,setLibrary]=useState(false);
+  const [gallery,setGallery]=useState<string>();
+  const fa=settings.language==="fa";
+  const calendar=settings.calendar || undefined;
+  const [unreadStart,setUnreadStart] = useState(()=>messages.find(m=>!m.outgoing && m.delivery==="delivered")?.id);
+  useEffect(()=>{
+    if(!document.hasFocus() && messages.some(m=>!m.outgoing && m.delivery==="delivered")){
+      setUnreadStart(messages.find(m=>!m.outgoing && m.delivery==="delivered")?.id);
+    }
+  },[messages]);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [submitted, setSubmitted] = useState(new Set<string>());
   const [editing, setEditing] = useState<(NonNullable<Conversation["roomManagement"]> & { id: string; name: string })>();
   const [confirm, setConfirm] = useState<"delete" | "leave">();
   const [managing, setManaging] = useState(false);
   const [manageError, setManageError] = useState(false);
-  const date = new Intl.DateTimeFormat(settings.language, { dateStyle: "medium" });
-  const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short", dateStyle: settings.showDate ? "short" : undefined });
+  const date = new Intl.DateTimeFormat(settings.language, { calendar, dateStyle: "medium" });
+  const time = new Intl.DateTimeFormat(settings.language, { calendar, timeStyle: "short", dateStyle: settings.showDate ? "short" : undefined });
   const presence = conversation?.presence ?? "offline";
   const person = conversation?.contact;
   const isPublic = peer === PUBLIC_CHAT;
@@ -153,6 +164,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   }, [highlight]);
 
   const rows = virtual.getVirtualItems();
+  const visible = rows.find(r=>r.end > (virtual.scrollOffset ?? 0));
   const firstRow = rows[0]?.index;
   const lastRow = rows[rows.length - 1]?.index;
 
@@ -257,14 +269,19 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     } finally { setSending(false); textarea.current?.focus(); }
   }
 
-  return <section className="chat-panel" aria-label={title}>
-    {panel && <MessageDialog panel={panel} peer={peer} t={t} language={settings.language} conversations={conversations}
+  return <section className="chat-panel" aria-label={title} data-wallpaper={settings.wallpaper}>
+    {option && <ChatOptionDialog calendar={calendar} option={option} fa={fa} close={()=>setOption(undefined)} t={t}/>}
+    {library && <RoomLibrary peer={peer} title={title} calendar={calendar} fa={fa} t={t} close={()=>setLibrary(false)}/>}
+    {gallery && <ChatGallery start={gallery} peer={peer} close={()=>setGallery(undefined)} fa={fa}/>}
+    {panel && <MessageDialog calendar={calendar} panel={panel} peer={peer} t={t} language={settings.language} conversations={conversations}
       action={action} close={() => setPanel(undefined)} draft={draft} clear={() => onDraft("")}
       jump={(id, depth) => { setTarget(id); if (depth > messages.length) onLoad(depth + 20); }} />}
     <header className="chat-header">
       {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
-      {isPublic ? <span className="shared-icon" aria-hidden="true"><GlobeIcon /></span> : shared ? <GroupAvatar />
-        : person && <ProfileAvatar person={person} presence={presence} />}
+      {shared ? <button className="profile-link" type="button" aria-label={fa?"فایل‌ها و رسانه":"Files and media"} title={fa?"فایل‌ها و رسانه":"Files and media"} onClick={()=>setLibrary(true)}>
+        {isPublic ? <span className="shared-icon" aria-hidden="true"><GlobeIcon /></span> : <GroupAvatar />}
+      </button>
+         : person && conversation && <button type="button" aria-label={t.info} className="profile-link" onClick={()=>setOption({kind:"profile",item:conversation})}><ProfileAvatar person={person} presence={presence} /></button>}
       <div className="chat-person">
         <div className="contact-name"><strong dir="auto">{title}</strong>
           {conversation?.muted && <span className="muted-icon" role="img" aria-label={t.notificationsMuted} title={t.notificationsMuted}><SpeakerOffIcon /></span>}
@@ -288,10 +305,13 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
             </div>
             <DropdownMenu.Separator />
           </>}
+          <DropdownMenu.Item onSelect={()=>setLibrary(true)}>
+            {fa ? "فایل‌ها و رسانه" : "Files and media"}
+          </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={() => void action("preference", { peer, pinned: !conversation.pinned, muted: conversation.muted })}>
             {conversation.pinned ? t.unpin : t.pin}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => void action("preference", { peer, pinned: conversation.pinned, muted: !conversation.muted })}>
+          <DropdownMenu.Item onSelect={() => conversation.muted ? void action("preference", { peer, pinned: conversation.pinned, muted: false }) : setOption({kind:"mute",item:conversation})}>
             {conversation.muted ? t.unmute : t.mute}
           </DropdownMenu.Item>
           {conversation.roomManagement && <>
@@ -308,6 +328,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         </DropdownMenu.Content>
       </DropdownMenu.Root>}
     </header>
+    {virtual.isScrolling && visible && messages[visible.index] && <span className="floating-day">{date.format(messages[visible.index].time)}</span>}
     <div ref={list} className="message-list" role="log" aria-label={t.chats} aria-live="off"
       onScroll={() => setShowJump(!virtual.isAtEnd(80))}>
       <div className="message-content" style={{ height: virtual.getTotalSize() }}>
@@ -330,7 +351,8 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         return <div key={String(row.key)} ref={virtual.measureElement} data-index={index}
           style={{ transform: `translateY(${row.start}px)` }} className="message-entry" data-last={index === messages.length - 1 && latestKey !== initialLast.current}>
           {newDay && <div className="day-label">{date.format(Date.now()) === label ? t.today : label}</div>}
-          <div className="message-row" data-outgoing={message.outgoing}
+          {unreadStart===message.id && <div className="unread-divider">{fa?"پیام‌های خوانده‌نشده":"Unread messages"}</div>}
+          <div className="message-row" data-message={message.id} data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
             <MessageMenu t={t} m={message} language={settings.language} reply={reply} react={change}
               open={mode => setPanel({mode,message})}>
@@ -338,7 +360,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
               {shared && !message.outgoing && message.author && <bdi className="message-author">{message.author}</bdi>}
               {quote && <blockquote dir="auto">{quote.text || quote.file?.name}</blockquote>}
               {!message.file && message.text && <p dir="auto">{message.text}</p>}
-              {message.file && <Attachment message={message} peer={message.peer} t={t} action={action} />}
+              {message.file && <Attachment chat={peer} fa={fa} view={()=>setGallery(message.id)} message={message} peer={message.peer} t={t} action={action} />}
               {message.reactions.length > 0 && <div className="reactions">{message.reactions.map(r =>
                 <button key={r.emoji} aria-pressed={r.mine} onClick={() => change("react",r.emoji)}>{r.emoji} {r.count.toLocaleString(settings.language)}</button>)}</div>}
               <footer>{message.pinned && <DrawingPinIcon />}{message.edited && <span>{labels.edited}</span>}{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
@@ -422,12 +444,12 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         <Popover.Root open={emojiOpen} onOpenChange={setEmojiOpen}>
           <Popover.Trigger><ToolButton label={t.emoji}><img src="/art/smile.png" alt="" /></ToolButton></Popover.Trigger>
           <Popover.Content className="emoji-panel" side="top" align="start">
-            <div className="emoji-grid">{emojis.map(emoji => <button key={emoji} type="button" onClick={() => {
+            <EmojiPicker fa={fa} pick={emoji => {
               const start = textarea.current?.selectionStart ?? draft.length;
               const end = textarea.current?.selectionEnd ?? start;
               emojiCaret.current = start + emoji.length;
               updateDraft(draft.slice(0, start) + emoji + draft.slice(end));
-            }}>{emoji}</button>)}</div>
+            }} />
           </Popover.Content>
         </Popover.Root>
         <Button className="send-button" type="submit" aria-label={t.send} title={t.send} disabled={!draft.trim() || sending || tooLong || alone}>

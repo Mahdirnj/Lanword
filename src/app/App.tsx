@@ -19,6 +19,7 @@ const chatWindow = Boolean(initialPeer);
 const clock = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export default function App() {
+  const [banner,setBanner]=useState<[string,string,string]>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [peer, setPeer] = useState(initialPeer);
   const [tabs, setTabs] = useState(initialPeer ? [initialPeer] : []);
@@ -58,6 +59,38 @@ export default function App() {
   const unavailableRoom = Boolean(peer?.startsWith("room-") && loadedPeer === peer && !conversation);
   const visibleTabs = tabs.filter(id => !id.startsWith("room-") || snapshot?.conversations.some(item => item.contact.id === id));
 
+  const mainWindow=!chatWindow && !settingsWindow;
+  const unread = snapshot && snapshot.publicUnread + snapshot.conversations.reduce((n,c)=>n+c.unread,0);
+  useEffect(()=>{
+    if(!mainWindow || unread === undefined) return;
+    const pixels:number[]=[];
+    if(unread){
+      const canvas=document.createElement("canvas");
+      canvas.width=canvas.height=32;
+      const ctx=canvas.getContext("2d")!;
+      ctx.fillStyle="#c72545";
+      ctx.beginPath(); ctx.arc(16,16,16,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="white";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.font="bold "+(unread>99?15:unread>9?20:24)+"px Segoe UI";
+      ctx.fillText(unread>99?"99+":String(unread),16,15);
+      pixels.push(...ctx.getImageData(0,0,32,32).data);
+    }
+    void invoke("badge",{pixels}).catch(console.error);
+  },[mainWindow,unread]);
+
+  useEffect(()=>{
+    const clear=listen<string>("lanword-clear",({payload})=>setDrafts(old=>({...old,[payload]:""})));
+    const notify=!settingsWindow && listen<[string,string,string]>("lanword-banner",({payload})=>{
+      if(!document.hidden && (mainWindow || document.hasFocus())) setBanner(payload);
+    });
+    return ()=>{void clear.then(fn=>fn());if(notify)void notify.then(fn=>fn());};
+  },[mainWindow]);
+  useEffect(()=>{
+    if(!banner)return;
+    const timer=setTimeout(()=>setBanner(undefined),4600);
+    return ()=>clearTimeout(timer);
+  },[banner]);
+
   const timelineRequest = useRef(0);
   const refresh = useCallback(async (changed?: string) => {
     const current = position.current;
@@ -84,6 +117,22 @@ export default function App() {
         if (settingsWindow) setPreferences(current => current ?? data.settings);
       }
       if (timeline && timelineRequest.current === id && current.peer === position.current.peer && current.limit === position.current.limit) {
+        if (!document.documentElement.hasAttribute("data-reduce-motion") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const ids = new Set(timeline.map(message=>message.id));
+          const removed = Array.from(document.querySelectorAll<HTMLElement>(".message-row[data-message]"))
+            .filter(row=>!ids.has(row.dataset.message!));
+          if (removed.length === 1) {
+            const row = removed[0];
+            const rect = row.getBoundingClientRect();
+            const copy = row.cloneNode(true) as HTMLElement;
+            copy.inert = true;
+            copy.removeAttribute("data-message");
+            Object.assign(copy.style, { position:"fixed", top:rect.top+"px", left:rect.left+"px", width:rect.width+"px", pointerEvents:"none" });
+            document.querySelector(".shell")?.append(copy);
+            const exit = copy.animate([{opacity:1},{opacity:0,transform:"translateY(-5px) scale(.96)"}],{duration:160,easing:"ease-out"});
+            exit.onfinish = exit.oncancel = () => copy.remove();
+          }
+        }
         setMessages(timeline);
         setLoadedPeer(current.peer);
       }
@@ -160,16 +209,28 @@ export default function App() {
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
+    let batch: number | undefined;
+    let pending: string | undefined;
     void listen<string | null>("lanword-change", ({ payload }) => {
-      if (!active || document.hidden) return;
+      if (!active || (!mainWindow && document.hidden)) return;
       if (chatWindow && payload && payload !== "directory" && payload !== position.current.peer && !tabsRef.current.includes(payload)) return;
-      void refresh(payload ?? undefined);
+      // Merge bursts of messages and ACKs without delaying the next batch.
+      if (batch !== undefined) {
+        if (pending !== payload) pending = undefined;
+        return;
+      }
+      pending = payload ?? undefined;
+      batch = window.setTimeout(() => {
+        batch = undefined;
+        void refresh(pending);
+      }, 16);
     }).then(unlisten => {
       if (active) { release = unlisten; void refresh(); } else unlisten();
     }).catch(() => undefined);
     return () => {
       active = false;
       generation.current += 1;
+      clearTimeout(batch);
       release?.();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
@@ -179,10 +240,10 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
-    if (!chatWindow) return;
+    if (settingsWindow) return;
     void listen<string>("lanword-open-chat", event => {
       const id = event.payload;
-      setTabs(current => current.includes(id) ? current : [...current, id]);
+      if (chatWindow) setTabs(current => current.includes(id) ? current : [...current, id]);
       select(id);
     }).then(unlisten => { if (active) release = unlisten; else unlisten(); }).catch(() => undefined);
     return () => { active = false; release?.(); };
@@ -217,6 +278,10 @@ export default function App() {
 
   return <Theme appearance={mode} accentColor={display?.accent ?? "indigo"} grayColor="slate" radius="medium">
     <div className="shell">
+      {banner && <div className="inside-notice" role="status">
+        <button onClick={()=>{if(mainWindow)open(banner[0]);else void action("open_chat",{peer:banner[0]});setBanner(undefined);}}><strong dir="auto">{banner[1]}</strong><span dir="auto">{banner[2]}</span></button>
+        <ToolButton label={t.close} onClick={()=>setBanner(undefined)}><Cross2Icon/></ToolButton>
+      </div>}
       {error && !preferences && <div className="feedback" data-error="true" role="alert">
         <span><strong>{t.failed}</strong><small dir="auto">{error === "no public recipients" ? t.noAvailable : error}</small></span>
         <ToolButton label={t.close} onClick={() => setError("")}><Cross2Icon /></ToolButton>

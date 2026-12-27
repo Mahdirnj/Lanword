@@ -279,7 +279,11 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
         }
         return Err(error);
     }
+    drop(store);
     state.profile_changed();
+    for window in app.webview_windows().values() {
+        let _ = window.set_always_on_top(settings.always_on_top);
+    }
     let _ = app.emit("lanword-change", ());
     Ok(())
 }
@@ -650,6 +654,12 @@ pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Rep
         let settings = state.store.lock().unwrap().settings()?;
         let layout = settings.layout;
         if peer != rooms::PUBLIC && layout == Layout::Main {
+            if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+                window.unminimize()?;
+                window.set_focus()?;
+                window.emit("lanword-open-chat", &peer)?;
+            }
             return Ok(());
         }
         let label = if peer != rooms::PUBLIC && layout == Layout::Tabs {
@@ -748,6 +758,7 @@ fn place_window(window: &WebviewWindow) -> tauri::Result<()> {
 pub fn show_ready_chat(window: WebviewWindow) -> Reply<()> {
     reply((|| {
         if matches!(window.label(), "settings" | "chats") || window.label().starts_with("chat-") {
+            crate::desktop::restore(&window);
             let _ = place_window(&window);
             window.show()?;
             window.set_focus()?;
@@ -771,12 +782,17 @@ pub fn preference(
     peer: String,
     pinned: bool,
     muted: bool,
+    duration: Option<u32>,
 ) -> Reply<()> {
     reply((|| {
         known_conversation(&state, &peer)?;
+        let until = match duration {
+            Some(hours @ (1 | 24)) => now() + i64::from(hours) * 3600000,
+            _ => i64::from(muted),
+        };
         state.store.lock().unwrap().connection.execute(
-            "INSERT INTO preferences VALUES(?1,?2,?3) ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted",
-            params![peer, pinned, muted],
+            "INSERT INTO preferences VALUES(?1,?2,?3) ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=CASE WHEN ?4 AND muted>1 AND excluded.muted=1 THEN muted ELSE excluded.muted END",
+            params![peer, pinned, until,duration.is_none()],
         )?;
         let _ = app.emit("lanword-change", "directory");
         Ok(())
@@ -986,6 +1002,48 @@ fn attachment(
     ))
 }
 
+#[derive(Serialize)]
+pub struct ChatFile {
+    id: Uuid,
+    peer: String,
+    outgoing: bool,
+    time: i64,
+    file: Attachment,
+}
+
+fn library(store: &Store, chat: &str) -> Result<Vec<ChatFile>> {
+    // Shared sends have a local copy plus one transfer record per recipient.
+    let sql = if rooms::is_shared(chat) {
+        "SELECT s.id,m.peer,s.outgoing,s.time,m.file FROM shared_visible s JOIN messages m
+         ON m.room=s.room AND m.id=s.id AND m.outgoing=s.outgoing
+         WHERE s.room=?1 AND (s.outgoing=0 OR m.peer=s.room) AND m.transfer='complete'
+         ORDER BY s.time DESC,s.seq DESC"
+    } else {
+        "SELECT id,peer,outgoing,time,file FROM direct_visible WHERE peer=?1 AND file IS NOT NULL
+         AND (transfer='complete' OR (outgoing=1 AND transfer IN ('offered','accepted')))
+         ORDER BY time DESC,seq DESC"
+    };
+    let mut statement = store.connection.prepare(sql)?;
+    let mut rows = statement.query([chat])?;
+    let mut files = Vec::new();
+    while let Some(row) = rows.next()? {
+        files.push(ChatFile {
+            id: row.get(0)?,
+            peer: row.get(1)?,
+            outgoing: row.get(2)?,
+            time: row.get(3)?,
+            file: serde_json::from_str(&row.get::<_, String>(4)?)?,
+        });
+    }
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn chat_files(state: AppState<'_>, peer: String) -> Reply<Vec<ChatFile>> {
+    let state = state.inner().clone();
+    worker(move || library(&state.store.lock().unwrap(), &peer)).await
+}
+
 #[tauri::command]
 pub async fn preview(
     state: AppState<'_>,
@@ -996,10 +1054,17 @@ pub async fn preview(
     let state = state.inner().clone();
     worker(move || {
         let (path, file) = attachment(&state, &peer, id, outgoing)?;
-        if !file.mime.starts_with("image/") || file.size > 4 * 1024 * 1024 {
+        const MAX_PREVIEW: u64 = 16 * 1024 * 1024;
+        if !file.mime.starts_with("image/") || file.size > MAX_PREVIEW {
             return Ok(None);
         }
-        let data = fs::read(path)?;
+        let mut data = Vec::new();
+        File::open(path)?
+            .take(MAX_PREVIEW + 1)
+            .read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_PREVIEW {
+            return Ok(None);
+        }
         let kind = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
             "png"
         } else if data.starts_with(b"\xff\xd8\xff") {
@@ -1205,4 +1270,37 @@ pub async fn backup(app: AppHandle, state: AppState<'_>) -> Reply<bool> {
         Ok(true)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_excludes_hidden_unaccepted_and_other_chats() {
+        let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let store = Store::open(path.clone()).unwrap();
+        let db = &store.connection;
+        let file = r#"{"name":"a.png","mime":"image/png","size":12}"#;
+        for (chat, transfer) in [("A", "offered"), ("B", "complete"), ("A", "complete")] {
+            db.execute(
+                "INSERT INTO messages(id,peer,outgoing,text,time,delivery,file,transfer)
+                VALUES(?1,?2,0,'',0,'read',?3,?4)",
+                params![Uuid::new_v4(), chat, file, transfer],
+            )
+            .unwrap();
+        }
+        let items = library(&store, "A").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].peer, "A");
+        db.execute(
+            "INSERT INTO extras(chat,id,outgoing,hidden) VALUES('A',?1,0,1)",
+            [items[0].id],
+        )
+        .unwrap();
+        assert!(library(&store, "A").unwrap().is_empty());
+        assert_eq!(library(&store, "B").unwrap().len(), 1);
+        drop(store);
+        fs::remove_dir_all(path).unwrap();
+    }
 }

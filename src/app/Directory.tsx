@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChatOptionDialog, CompactMenu, type ChatOption } from "./ChatOptions";
 import { invoke } from "@tauri-apps/api/core";
 import { ContextMenu, Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
@@ -15,13 +16,16 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   query: string; onQuery: (value: string) => void; onSettings: () => void; onChanged: () => void;
 }) {
   const { settings, conversations } = snapshot;
+  const [option,setOption] = useState<ChatOption>();
+  const [failed,setFailed] = useState(false);
+  const fa = settings.language === "fa";
   const [filter, setFilter] = useState<typeof filters[number]>("all");
   const [dialog, setDialog] = useState<"broadcast" | "room">();
   const [broadcastQueued, setBroadcastQueued] = useState(false);
   const dialogTrigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const time = new Intl.DateTimeFormat(settings.language, { timeStyle: "short" });
-  const date = new Intl.DateTimeFormat(settings.language, { month: "short", day: "numeric" });
+  const date = new Intl.DateTimeFormat(settings.language, { calendar:settings.calendar || undefined, month: "short", day: "numeric" });
   const today = new Date().toDateString();
   const search = query.trim().toLocaleLowerCase();
   const contacts = conversations.filter(item => item.typing || item.time !== null || item.pinned || item.presence !== "offline");
@@ -49,7 +53,11 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   function row(item: Conversation) {
     const contact = item.contact;
     const room = item.roomMembers != null;
-    return <ContextMenu.Root key={contact.id}><ContextMenu.Trigger><button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
+    const run = (command:string, args = {}) => void invoke(command,{peer:contact.id,...args}).catch(()=>setFailed(true));
+    return <ContextMenu.Root key={contact.id}><ContextMenu.Trigger><button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={e => {
+      if (!room && (e.target as Element).closest(".avatar-wrap")) setOption({item,kind:"profile"});
+      else open(contact.id);
+    }}>
       {room ? <GroupAvatar /> :
         <ProfileAvatar person={contact} presence={item.presence} />}
       <span className="person-copy">
@@ -69,14 +77,21 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
           </span>}
         </span>
       </span>
-    </button></ContextMenu.Trigger><ContextMenu.Content>
-      <ContextMenu.Item onSelect={() => void invoke("mark_unread", { peer: contact.id })}>
-        {settings.language === "fa" ? "علامت‌گذاری به‌عنوان خوانده‌نشده" : "Mark as unread"}
+    </button></ContextMenu.Trigger><CompactMenu>
+      {!room && <ContextMenu.Item onSelect={()=>setOption({item,kind:"profile"})}>{t.info}</ContextMenu.Item>}
+      <ContextMenu.Item onSelect={()=>run("preference",{pinned:!item.pinned,muted:item.muted})}>{item.pinned?t.unpin:t.pin}</ContextMenu.Item>
+      <ContextMenu.Item onSelect={()=>item.muted ? run("preference",{pinned:item.pinned,muted:false}) : setOption({item,kind:"mute"})}>{item.muted?t.unmute:t.mute}</ContextMenu.Item>
+      <ContextMenu.Item onSelect={()=>item.unread ? run("chat_action",{delete:false}) : run("mark_unread")}>
+        {item.unread ? (fa ? "خوانده شد" : "Mark as read") : (fa ? "خوانده‌نشده" : "Mark as unread")}
       </ContextMenu.Item>
-    </ContextMenu.Content></ContextMenu.Root>;
+      <ContextMenu.Separator />
+      <ContextMenu.Item color="red" onSelect={()=>setOption({item,kind:"delete"})}>{fa?"حذف چت":"Delete chat"}</ContextMenu.Item>
+    </CompactMenu></ContextMenu.Root>;
   }
 
   return <main className="directory" data-compact={settings.compactList}>
+    {option && <ChatOptionDialog calendar={settings.calendar} option={option} close={()=>setOption(undefined)} fa={fa} t={t} />}
+    {failed && <button className="inline-error" onClick={()=>setFailed(false)}>{t.failed} ×</button>}
     <header className="appbar">
       <Brand />
       <ToolButton className="gear" label={t.settings} onClick={onSettings}>

@@ -290,6 +290,20 @@ fn discover(app: AppHandle, state: &Arc<Lanword>, socket: UdpSocket, port: u16) 
                     }
                 }
             }
+            if state
+                .store
+                .lock()
+                .unwrap()
+                .connection
+                .execute(
+                    "UPDATE preferences SET muted=0 WHERE muted>1 AND muted<=?1",
+                    [now()],
+                )
+                .unwrap_or(0)
+                > 0
+            {
+                changed = true;
+            }
             previous = frame;
             last = Instant::now();
             state.peers.lock().unwrap().retain(|_, peer| {
@@ -448,7 +462,9 @@ fn notify(
     text: &str,
 ) -> Result<()> {
     let settings = state.store.lock().unwrap().settings()?;
-    let focused = state.active.lock().unwrap().iter().any(|(label, id)| {
+    // Focus queries may wait on the window thread, which also handles read receipts.
+    let active = state.active.lock().unwrap().clone();
+    let focused = active.iter().any(|(label, id)| {
         id == peer
             && app
                 .get_webview_window(label)
@@ -465,7 +481,7 @@ fn notify(
         Sound::IncomingMessage
     };
     alerts::play(&settings, sound);
-    if focused || !alerts::notifications(&settings) {
+    if focused || (settings.presence == Presence::Busy && !settings.notify_when_busy) {
         return Ok(());
     }
     let fa = matches!(settings.language, Language::Fa);
@@ -512,6 +528,14 @@ fn notify(
     } else {
         sender
     };
+    let _ = app.emit("lanword-banner", (peer, &title, &body));
+    if !alerts::notifications(&settings) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if crate::desktop::toast(app, peer, &title, &body, fa).is_ok() {
+        return Ok(());
+    }
     app.notification()
         .builder()
         .title(title)
@@ -728,6 +752,35 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
     Ok(())
 }
 
+struct Rate {
+    bytes: u64,
+    at: Instant,
+    speed: f64,
+}
+
+impl Rate {
+    fn new(offset: u64) -> Self {
+        Self {
+            bytes: offset,
+            at: Instant::now(),
+            speed: 0.0,
+        }
+    }
+
+    fn sample(&mut self, bytes: u64, now: Instant) -> u64 {
+        let seconds = now.duration_since(self.at).as_secs_f64();
+        let delta = bytes.saturating_sub(self.bytes);
+        let speed = delta as f64 / seconds.max(0.001);
+        self.speed = if self.speed == 0.0 || seconds > 2.0 || delta == 0 {
+            speed
+        } else {
+            self.speed * 0.65 + speed * 0.35
+        };
+        self.bytes = bytes;
+        self.at = now;
+        self.speed.round() as u64
+    }
+}
 fn serve_file(
     app: Option<&AppHandle>,
     state: &Lanword,
@@ -736,7 +789,7 @@ fn serve_file(
     offset: u64,
 ) -> Result<()> {
     let peer = channel.peer.clone();
-    let (path, size) = {
+    let (path, size, chat) = {
         let store = state.store.lock().unwrap();
         let message = store
             .message(&peer, true, id)?
@@ -747,6 +800,11 @@ fn serve_file(
         (
             store.attachment_path(&peer, id, true)?,
             message.file.ok_or("file missing")?.size,
+            store.connection.query_row(
+                "SELECT coalesce(room,peer) FROM messages WHERE peer=?1 AND id=?2 AND outgoing=1",
+                params![peer, id],
+                |row| row.get::<_, String>(0),
+            )?,
         )
     };
     if offset > size {
@@ -757,13 +815,13 @@ fn serve_file(
     channel.send(&Packet::Ack)?;
     let mut remaining = size - offset;
     let mut buffer = [0; transport::CHUNK];
-    let mut progress = Instant::now();
+    let mut rate = Rate::new(offset);
     while remaining > 0 {
         let length = remaining.min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..length])?;
         channel.write(&buffer[..length])?;
         remaining -= length as u64;
-        if progress.elapsed() >= Duration::from_millis(300) || remaining == 0 {
+        if rate.at.elapsed() >= Duration::from_millis(300) || remaining == 0 {
             if !state.available() {
                 return Err("transfer paused".into());
             }
@@ -775,10 +833,13 @@ fn serve_file(
                 return Err("transfer cancelled".into());
             }
             drop(store);
+            let speed = rate.sample(size - remaining, Instant::now());
             if let Some(app) = app {
-                let _ = app.emit("lanword-change", &peer);
+                let _ = app.emit(
+                    "lanword-speed",
+                    (&chat, id, true, &peer, size - remaining, speed),
+                );
             }
-            progress = Instant::now();
         }
     }
     Ok(())
@@ -817,7 +878,12 @@ fn download(app: &AppHandle, state: &Lanword, peer: &Peer, message: Message) -> 
             offset: received,
         })?;
         channel.ack()?;
-        let mut progress = Instant::now();
+        let mut rate = Rate::new(received);
+        let chat: String = state.store.lock().unwrap().connection.query_row(
+            "SELECT coalesce(room,peer) FROM messages WHERE peer=?1 AND id=?2 AND outgoing=0",
+            params![message.peer, message.id],
+            |row| row.get(0),
+        )?;
         while received < size {
             let data = channel.read()?;
             if data.is_empty() || data.len() as u64 > size - received {
@@ -825,7 +891,7 @@ fn download(app: &AppHandle, state: &Lanword, peer: &Peer, message: Message) -> 
             }
             writer.write_all(data)?;
             received += data.len() as u64;
-            if progress.elapsed() >= Duration::from_millis(300) || received == size {
+            if rate.at.elapsed() >= Duration::from_millis(300) || received == size {
                 writer.sync_data()?;
                 if state.store.lock().unwrap().connection.execute(
                     "UPDATE messages SET progress=?1 WHERE peer=?2 AND id=?3 AND outgoing=0 AND transfer='accepted'",
@@ -833,8 +899,11 @@ fn download(app: &AppHandle, state: &Lanword, peer: &Peer, message: Message) -> 
                 )? == 0 || !state.available() {
                     return Err("transfer paused".into());
                 }
-                state.transfer_changed(app, &message.peer, message.id, false);
-                progress = Instant::now();
+                let speed = rate.sample(received, Instant::now());
+                let _ = app.emit(
+                    "lanword-speed",
+                    (&chat, message.id, false, &message.peer, received, speed),
+                );
             }
         }
         writer.sync_all()?;
@@ -1007,6 +1076,17 @@ mod tests {
     use super::*;
     use std::fs;
     use uuid::Uuid;
+
+    #[test]
+    fn throughput_excludes_resumed_data_and_resets_after_stalls() {
+        let mut rate = Rate::new(900000);
+        assert_eq!(
+            rate.sample(950000, rate.at + Duration::from_millis(500)),
+            100000
+        );
+        assert_eq!(rate.sample(960000, rate.at + Duration::from_secs(5)), 2000);
+        assert_eq!(rate.sample(960000, rate.at + Duration::from_secs(1)), 0);
+    }
 
     struct Scratch(std::path::PathBuf);
     impl Scratch {

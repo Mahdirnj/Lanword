@@ -28,6 +28,9 @@ export interface Settings {
   compactList: boolean;
   hidePreviews: boolean;
   reduceMotion: boolean;
+  alwaysOnTop: boolean;
+  calendar: string;
+  wallpaper: string;
   accent: "indigo" | "teal" | "violet" | "blue";
   preserveSpaces: boolean;
   messageSize: "small" | "normal" | "large";

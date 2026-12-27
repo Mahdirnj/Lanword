@@ -172,15 +172,15 @@ img { display: block; -webkit-user-drag: none; }
 .rt-TextFieldSlot svg { height: 17px; width: 17px; }
 .rt-TextFieldInput::placeholder, .composer textarea::placeholder { color: var(--muted); }
 .people-search kbd { font: 11px "Segoe UI", sans-serif; color: var(--muted); border: 1px solid var(--control); padding: 1px 5px; border-radius: 5px; }
-.directory-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 12px 0 5px; }
+.directory-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 12px 0 5px; }
 .filters, .conversation-actions { display: flex; align-items: center; gap: 3px; }
-.filters { min-width: 0; }
-.conversation-actions { flex: none; padding-inline-start: 5px; border-inline-start: 1px solid var(--line); }
-.conversation-actions .rt-IconButton { width: 31px; height: 31px; border-radius: 8px; }
+.filters { flex: none; white-space: nowrap; }
+.conversation-actions { flex: none; margin-inline-start: auto; padding-inline-start: 5px; border-inline-start: 1px solid var(--line); }
+.conversation-actions .rt-IconButton { box-sizing: border-box; width: 31px; height: 31px; border-radius: 8px; }
 .conversation-actions .rt-IconButton svg { width: 16px; height: 16px; }
 .public-chat-button { position: relative; overflow: visible; }
 .public-unread {
-  position: absolute; inset-block-start: -6px; inset-inline-end: -4px; pointer-events: none;
+  position: absolute; inset-block-start: -6px; inset-inline-end: 0; pointer-events: none;
   min-width: 16px; padding-inline: 4px; border-radius: 10px; text-align: center;
   font-size: 10px; font-weight: 700; line-height: 16px; font-variant-numeric: tabular-nums;
   background: var(--accent); color: white; box-shadow: 0 0 0 2px var(--surface);
@@ -204,6 +204,14 @@ img { display: block; -webkit-user-drag: none; }
 .filters button:hover { background: var(--subtle); }
 .filters button[aria-pressed="true"] { background: var(--soft); color: var(--accent-text); font-weight: 600; }
 .filters span { font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (max-width: 390px) {
+  .directory-controls { padding-inline: 12px; }
+  .directory-toolbar { gap: 4px; }
+  .filters:lang(fa), .conversation-actions { gap: 1px; }
+  .filters:lang(en):has(span) button { padding-inline: clamp(8px, 10vw - 24px, 11px); }
+  .filters:lang(fa) button { font-size: 12px; padding-inline: clamp(4px, 6vw - 15px, 8px); gap: 3px; }
+  .conversation-actions { padding-inline-start: 3px; }
+}
 .shared-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 14px; color: var(--accent-text); background: var(--soft); }
 .shared-icon.group-avatar { background: transparent; object-fit: contain; transform: scale(1.13); }
 .shared-icon svg { width: 20px; height: 20px; }

@@ -1,6 +1,7 @@
 mod actions;
 mod alerts;
 mod commands;
+mod desktop;
 mod files;
 mod local_test;
 mod migration;
@@ -76,6 +77,7 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 network::watch_power(&window);
+                desktop::restore(&window);
             }
             if let Err(error) = network::start(app.handle().clone(), state.clone()) {
                 *state.network_error.lock().unwrap() = Some(error.to_string());
@@ -168,6 +170,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event,WindowEvent::CloseRequested{..} | WindowEvent::Focused(false)) {
+                desktop::remember(window);
+            }
             if window.label() == "main"
                 && matches!(event, WindowEvent::Resized(_))
                 && window.is_minimized().unwrap_or(false)
@@ -219,6 +224,8 @@ pub fn run() {
             actions::chat_items,
             actions::schedule,
             actions::draft,
+            desktop::chat_action,
+            desktop::badge,
             commands::snapshot,
             commands::open_settings,
             commands::check_update,
@@ -241,6 +248,7 @@ pub fn run() {
             commands::preference,
             commands::offer_file,
             commands::decide_file,
+            commands::chat_files,
             commands::preview,
             commands::open_attachment,
             commands::reveal_file,

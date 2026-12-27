@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CompactMenu } from "./ChatOptions";
 import { invoke } from "@tauri-apps/api/core";
 import { Button, ContextMenu, Dialog, Flex, TextArea, TextField } from "@radix-ui/themes";
 import type { ReactNode } from "react";
@@ -22,7 +23,7 @@ export function MessageMenu({ children, m, language, reply, open, react, t }: {
   const l = labels[language];
   return <ContextMenu.Root>
     <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
-    <ContextMenu.Content size="1">
+    <CompactMenu>
       <div className="reaction-picker">{["👍","❤️","😂","👏","😮","😢","🙏","🔥"].map(emoji =>
         <ContextMenu.Item key={emoji} onSelect={() => react("react", emoji)}>{emoji}</ContextMenu.Item>)}</div>
       <ContextMenu.Separator />
@@ -33,12 +34,12 @@ export function MessageMenu({ children, m, language, reply, open, react, t }: {
       <ContextMenu.Item onSelect={() => open("info")}>{l.info}</ContextMenu.Item>
       <ContextMenu.Separator />
       <ContextMenu.Item color="red" onSelect={() => open("remove")}>{l.remove}</ContextMenu.Item>
-    </ContextMenu.Content>
+    </CompactMenu>
   </ContextMenu.Root>;
 }
 
-export function MessageDialog({ panel, peer, language, t, conversations, action, jump, close, draft, clear }: {
-  panel: Panel; peer: string; language: keyof typeof labels; t: Strings; conversations: Conversation[];
+export function MessageDialog({ panel, peer, calendar, language, t, conversations, action, jump, close, draft, clear }: {
+  panel: Panel; calendar?:string; peer: string; language: keyof typeof labels; t: Strings; conversations: Conversation[];
   action: Action; jump: (id: string, depth: number) => void; close: () => void; draft: string; clear: () => void;
 }) {
   const { mode, message: m } = panel;
@@ -56,7 +57,7 @@ export function MessageDialog({ panel, peer, language, t, conversations, action,
   const [failed, setFailed] = useState(false);
   const [version, refresh] = useState(0);
   const query = mode === "search" || mode === "pins" ? text : "";
-  const time = (ms: number) => new Date(ms).toLocaleString(language, { dateStyle:"medium", timeStyle:"medium" });
+  const time = (ms: number) => new Date(ms).toLocaleString(language, { calendar, dateStyle:"medium", timeStyle:"medium" });
   useEffect(() => {
     if (!["pins", "search", "schedule"].includes(mode)) return;
     let active = true;

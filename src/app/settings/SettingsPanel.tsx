@@ -43,7 +43,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
   const toggle = (label: string, key: "autostart" | "startHidden" | "hideTray" | "minimizeToTray" |
     "doubleClickTray" | "disableNotifications" | "trayToggle" | "privateNotifications" |
     "statusAlerts" | "notifyWhenBusy" | "soundWhenBusy" | "autoReceive" |
-    "compactList" | "hidePreviews" | "reduceMotion" |
+    "alwaysOnTop" | "compactList" | "hidePreviews" | "reduceMotion" |
     "hideTime" | "showDate" | "ctrlEnter" | "preserveSpaces", inverted = false, disabled = false) =>
     <label className="settings-line" data-disabled={disabled}>
       {label}<Switch size="2" disabled={disabled || busy} checked={value[key] !== inverted}
@@ -148,6 +148,18 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                   </button>)}
               </div>
             </div>
+            {toggle(value.language === "fa" ? "همیشه روی پنجره‌های دیگر" : "Always on top","alwaysOnTop")}
+            {(["calendar","wallpaper"] as const).map(field => {
+              const fa = value.language === "fa";
+              const choices = field === "calendar" ? ["default","persian","gregory"] : ["default","dots","grid","tint"];
+              const labels = field === "calendar" ? (fa ? ["بر اساس زبان","شمسی","میلادی"] : ["By language","Persian","Gregorian"]) :
+                (fa ? ["ساده","نقطه‌ای","شبکه‌ای","رنگی"] : ["Plain","Dots","Grid","Tint"]);
+              return <div key={field} className="settings-line">{field==="calendar" ? (fa?"تقویم":"Calendar") : (fa?"پس‌زمینه چت":"Chat background")}
+                <Select.Root value={value[field] || "default"} onValueChange={v=>patch({[field]:v==="default"?"":v})}>
+                  <Select.Trigger /><Select.Content>{choices.map((v,i)=><Select.Item key={v} value={v}>{labels[i]}</Select.Item>)}</Select.Content>
+                </Select.Root>
+              </div>;
+            })}
             {toggle(t.compactList, "compactList")}
             {toggle(t.hidePreviews, "hidePreviews")}
             {toggle(t.reduceMotion, "reduceMotion")}
@@ -305,7 +317,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
           <Button type="button" variant="ghost" color="gray" title={t.reset} aria-label={t.reset}
             disabled={busy} onClick={() => patch({ theme: "system", language: "en", layout: "tabs",
               network: { udp: 47382, tcp: 47383, timeoutMs: 900 }, autoReceive: false,
-              compactList: false, hidePreviews: false, reduceMotion: false, accent: "indigo",
+              alwaysOnTop:false,calendar:"",wallpaper:"",compactList: false, hidePreviews: false, reduceMotion: false, accent: "indigo",
               searchWithF: false, emojiWithPeriod: false, attachWithO: false,
               sounds: { enabled: true, custom: {}, events: ["incomingMessage", "incomingFile", "transferComplete"] },
               statusAlerts: false, notifyWhenBusy: false, soundWhenBusy: false,

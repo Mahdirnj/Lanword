@@ -137,7 +137,7 @@ pub fn muted(state: &Lanword, peer: &str) -> bool {
         .unwrap()
         .connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM preferences WHERE peer=?1 AND muted=1)",
+            "SELECT EXISTS(SELECT 1 FROM preferences WHERE peer=?1 AND (muted=1 OR muted>unixepoch()*1000))",
             [peer],
             |r| r.get(0),
         )
