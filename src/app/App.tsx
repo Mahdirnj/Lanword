@@ -10,8 +10,6 @@ import { SettingsPanel } from "./settings/SettingsPanel";
 import { strings } from "./strings";
 import { PUBLIC_CHAT, type Message, type Settings, type Snapshot } from "./types";
 import { ToolButton } from "./ui";
-import "./app.css";
-import "./chat.css";
 
 const initialPeer = new URLSearchParams(location.search).get("peer");
 const settingsWindow = new URLSearchParams(location.search).has("settings");
@@ -277,16 +275,19 @@ export default function App() {
   }
 
   return <Theme appearance={mode} accentColor={display?.accent ?? "indigo"} grayColor="slate" radius="medium">
-    <div className="shell">
-      {banner && <div className="inside-notice" role="status">
-        <button onClick={()=>{if(mainWindow)open(banner[0]);else void action("open_chat",{peer:banner[0]});setBanner(undefined);}}><strong dir="auto">{banner[1]}</strong><span dir="auto">{banner[2]}</span></button>
+    <div className="shell flex flex-col min-h-0 h-dvh overflow-hidden relative">
+      {banner && <div className="absolute z-30 [inset:9px_10px_auto] flex items-center px-4 py-2.5 gap-2 text-ink bg-surface rounded-[12px]
+        [border:1px_solid_var(--line)] [box-shadow:0_6px_24px_#0002] animate-[enter_170ms_var(--ease)]" role="status">
+        <button className="flex-1 min-w-0 text-start" onClick={()=>{if(mainWindow)open(banner[0]);else void action("open_chat",{peer:banner[0]});setBanner(undefined);}}><strong className="truncate block text-[13px]" dir="auto">{banner[1]}</strong><span className="truncate block text-[13px] text-muted" dir="auto">{banner[2]}</span></button>
         <ToolButton label={t.close} onClick={()=>setBanner(undefined)}><Cross2Icon/></ToolButton>
       </div>}
-      {error && !preferences && <div className="feedback" data-error="true" role="alert">
-        <span><strong>{t.failed}</strong><small dir="auto">{error === "no public recipients" ? t.noAvailable : error}</small></span>
+      {error && !preferences && <div className="absolute z-3 inset-x-3 top-2.5 rounded-[12px] [box-shadow:0_3px_20px_#11183b24] flex items-center
+        justify-between gap-2 flex-none px-4 py-1.5 max-h-[25vh] overflow-auto bg-soft text-[13px]
+        data-[error=true]:text-danger motion-safe:animate-[enter_230ms_var(--ease)]" data-error="true" role="alert">
+        <span><strong>{t.failed}</strong><small className="block wrap-anywhere" dir="auto">{error === "no public recipients" ? t.noAvailable : error}</small></span>
         <ToolButton label={t.close} onClick={() => setError("")}><Cross2Icon /></ToolButton>
       </div>}
-      {!snapshot && <div className="app-loading">
+      {!snapshot && <div className="m-auto flex items-center gap-3 text-muted">
         {error ? <Button variant="soft" onClick={() => { setError(""); void refresh(); }}>{t.retry}</Button> : <><Spinner />{t.loading}</>}
       </div>}
       {snapshot && !snapshot.settings.name && <Onboarding snapshot={snapshot}
@@ -298,15 +299,16 @@ export default function App() {
       {snapshot?.settings.name && !chatWindow && !settingsWindow && !peer &&
         <Directory snapshot={snapshot} t={t} open={open} onSettings={() => void action("open_settings")}
           query={query} onQuery={setQuery} onChanged={() => void refresh()} onPresence={value => void action("set_presence", { value })} />}
-      {snapshot?.settings.name && chatWindow && visibleTabs.length > 1 && <div className="chat-tabs" aria-label={t.chats}>
-        {visibleTabs.map(id => <div key={id} className="chat-tab" data-active={id === peer}>
-          <button type="button" aria-pressed={id === peer} onClick={() => select(id)} dir="auto">
+      {snapshot?.settings.name && chatWindow && visibleTabs.length > 1 && <div className="flex [padding:6px_9px_0] gap-[5px] bg-canvas overflow-x-auto flex-none" aria-label={t.chats}>
+        {visibleTabs.map(id => <div key={id} className="[&_.rt-IconButton]:size-[25px] [&_.rt-IconButton_svg]:size-[13px] flex items-center flex-none pe-1
+          [border-radius:9px_9px_0_0] text-muted data-[active=true]:bg-surface data-[active=true]:text-ink" data-active={id === peer}>
+          <button className="truncate px-[11px] py-2 text-[13px] max-w-37.5" type="button" aria-pressed={id === peer} onClick={() => select(id)} dir="auto">
             {snapshot.conversations.find(item => item.contact.id === id)?.contact.name || (id.startsWith("room-") ? t.chatRoom : t.conversation)}
           </button>
           <ToolButton label={t.close} onClick={() => closeTab(id)}><Cross2Icon /></ToolButton>
         </div>)}
       </div>}
-      {unavailableRoom && <p className="app-loading" role="status">{t.roomUnavailable}</p>}
+      {unavailableRoom && <p className="m-auto flex items-center gap-3 text-muted" role="status">{t.roomUnavailable}</p>}
       {snapshot?.settings.name && peer && !unavailableRoom && <Chat key={peer} peer={peer} messages={messages} openCount={chatOpenCount} settings={snapshot.settings} t={t} action={action}
         conversation={conversation} conversations={snapshot.conversations} onChanged={() => void refresh()}
         publicCount={1 + snapshot.conversations.filter(item => item.sharedChats).length}

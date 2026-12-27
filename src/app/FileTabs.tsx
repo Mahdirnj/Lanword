@@ -7,7 +7,6 @@ import { Gallery } from "./Media";
 import { ToolButton } from "./ui";
 import type { Message } from "./types";
 import type { Strings } from "./strings";
-import "./library.css";
 
 export type ChatFile = Pick<Message,"id"|"peer"|"outgoing"|"time"> & { file: NonNullable<Message["file"]> };
 const image = (m:ChatFile) => m.file.mime.startsWith("image/") && m.file.size <= 16 * 1024 ** 2;
@@ -78,7 +77,7 @@ function Thumbnail({item}:{item:ChatFile}){
     observer.observe(target.current!);
     return ()=>{version++;observer.disconnect();};
   },[peer,id,outgoing]);
-  return <span ref={target}>{url ? <img alt="" src={url} /> : url===null ? <ImageIcon/> : <Spinner/>}</span>;
+  return <span className="size-full grid place-items-center" ref={target}>{url ? <img className="size-full object-cover min-h-0" alt="" src={url} /> : url===null ? <ImageIcon/> : <Spinner/>}</span>;
 }
 
 export function FileTabs({peer,fa,t,calendar}:{peer:string;fa:boolean;t:Strings;calendar?:string}){
@@ -96,31 +95,31 @@ export function FileTabs({peer,fa,t,calendar}:{peer:string;fa:boolean;t:Strings;
     if(!folder && image(item))setSelected(item.id);
     else void invoke(folder?"reveal_file":"open_attachment",args(item)).catch(()=>setError(true));
   }
-  return <Tabs.Root className="file-library" dir={fa?"rtl":"ltr"} value={tab} onValueChange={v=>{setTab(v);setLimit(24);setError(false);}}>
+  return <Tabs.Root className="file-library [&_[role=tablist]]:shrink-0" dir={fa?"rtl":"ltr"} value={tab} onValueChange={v=>{setTab(v);setLimit(24);setError(false);}}>
     <Tabs.List size="1">
       <Tabs.Trigger value="media">{fa?"رسانه":"Media"} · {photos.length.toLocaleString(fa?"fa":"en")}</Tabs.Trigger>
       <Tabs.Trigger value="files">{fa?"فایل‌ها":"Files"} · {files.length.toLocaleString(fa?"fa":"en")}</Tabs.Trigger>
     </Tabs.List>
-    {error && <small role="alert">{fa?"فایل باز نشد. پوشه را بررسی کنید.":"Cannot open file. Check its folder."}</small>}
-    <Tabs.Content key={tab} value={tab} className="library-scroll">
-      {!items.length && <p>{fa?"موردی برای نمایش نیست":"Nothing shared yet"}</p>}
-      <div className={tab==="media"?"media-tiles":"file-rows"}>
+    {error && <small className="block text-danger [padding-block-start:8px]" role="alert">{fa?"فایل باز نشد. پوشه را بررسی کنید.":"Cannot open file. Check its folder."}</small>}
+    <Tabs.Content key={tab} value={tab} className="max-h-[min(46vh,360px)] overflow-y-auto px-0.5 py-2.5">
+      {!items.length && <p className="text-muted text-[13px] px-1 py-5.5 text-center">{fa?"موردی برای نمایش نیست":"Nothing shared yet"}</p>}
+      <div className={tab === "media" ? "grid grid-cols-[repeat(auto-fill,minmax(78px,1fr))] gap-[5px]" : undefined}>
         {items.slice(0,limit).map(item=>{
           const name=item.file.name;
           const key=item.id+item.outgoing;
           const details=date.format(item.time)+" · "+fileSize(item.file.size);
-          return tab==="media" ? <button type="button" key={key} title={name+" · "+details} aria-label={name} onClick={()=>open(item)}>
-            {image(item)?<Thumbnail item={item}/>:<bdi>{name}</bdi>}
-          </button> : <div key={key}>
-            <button type="button" onClick={()=>open(item)} title={name}>
+          return tab==="media" ? <button className="aspect-square bg-subtle rounded-[9px] overflow-hidden min-w-0 hover:[box-shadow:0_0_0_2px_var(--ring)]" type="button" key={key} title={name+" · "+details} aria-label={name} onClick={()=>open(item)}>
+            {image(item)?<Thumbnail item={item}/>:<bdi className="truncate block text-[11px] p-1.5">{name}</bdi>}
+          </button> : <div className="flex items-center gap-1.5 px-1 rounded-[8px] hover:bg-subtle" key={key}>
+            <button className="flex-1 flex items-center text-start gap-2.5 min-w-0 py-[9px] [&_svg]:size-[19px] [&_svg]:text-accent-text [&_svg]:flex-none" type="button" onClick={()=>open(item)} title={name}>
               {image(item)?<ImageIcon/>:<FileIcon/>}
-              <span><bdi>{name}</bdi><small>{details}</small></span>
+              <span className="min-w-0"><bdi className="truncate block font-[550] text-[13px]">{name}</bdi><small className="block text-[11px] text-muted">{details}</small></span>
             </button>
             <ToolButton label={t.revealFile} onClick={()=>open(item,true)}><OpenInNewWindowIcon/></ToolButton>
           </div>;
         })}
       </div>
-      {limit<items.length && <Button size="1" variant="soft" type="button" onClick={()=>setLimit(n=>n+24)}>{fa?"بیشتر":"Show more"}</Button>}
+      {limit<items.length && <Button className="flex [margin:12px_auto_0]" size="1" variant="soft" type="button" onClick={()=>setLimit(n=>n+24)}>{fa?"بیشتر":"Show more"}</Button>}
     </Tabs.Content>
     {selected && <Gallery images={photos.filter(image).reverse()} start={selected} close={()=>setSelected(undefined)} fa={fa}/>}
   </Tabs.Root>;

@@ -57,34 +57,37 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
     <Dialog.Content className="recipient-dialog" maxWidth="420px">
       <Dialog.Title>{title}</Dialog.Title>
       <Dialog.Description size="2">{broadcast ? t.broadcastHint : room ? t.editRoomHint : t.roomHint}</Dialog.Description>
-      <form className="recipient-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <form className="grid gap-3 [margin-block-start:16px] [&_.inline-error]:m-0 [&_.inline-error]:text-start" onSubmit={event => { event.preventDefault(); void submit(); }}>
         {broadcast
           ? <TextArea aria-label={t.compose} placeholder={t.compose} dir="auto" rows={3}
               value={text} readOnly={busy} onChange={event => setText(event.target.value)} />
-          : <label className="room-name">{t.roomName}
+          : <label className="grid gap-1.5 font-medium">{t.roomName}
               <TextField.Root value={name} dir="auto" maxLength={60}
                 readOnly={busy} onChange={event => setName(event.target.value)} />
             </label>}
-        <div className="recipient-heading">
-          {broadcast ? <label className="everyone-option">
+        <div className="recipient-heading flex items-center gap-2 justify-between flex-wrap">
+          {broadcast ? <label className="flex items-center gap-2">
             <Checkbox checked={everyone} disabled={busy || !people.length}
               onCheckedChange={checked => setEveryone(checked === true)} />{t.allAvailable}
           </label> : <strong>{t.selectPeople}</strong>}
           <small aria-live="polite">{count.toLocaleString(language)} {t.selected}</small>
         </div>
-        {!roster.length ? <p className="recipient-empty">{t.noAvailable}</p> :
-          <div className="recipients" role="group" aria-label={t.selectPeople}>
-            {roster.map(({ contact, presence }) => <label key={contact.id} className="recipient">
+        {!roster.length ? <p className="m-0 text-muted text-[13px] p-2.5 rounded-[8px] bg-subtle">{t.noAvailable}</p> :
+          <div className="max-h-[min(185px,29vh)] overflow-y-auto [border:1px_solid_var(--line)] rounded-[10px]" role="group" aria-label={t.selectPeople}>
+            {roster.map(({ contact, presence }) => <label key={contact.id} className="[&+&]:[border-block-start:1px_solid_var(--line)] has-[[data-disabled]]:cursor-default
+              [&_.avatar-wrap]:[--diameter:29px] [&_.avatar-presence]:size-2.5 flex items-center gap-2 px-2.5 py-[7px]
+              cursor-pointer hover:bg-subtle focus-within:bg-subtle">
               <Checkbox checked={everyone || selection.includes(contact.id)} disabled={everyone || busy}
                 onCheckedChange={checked => setSelected(current => checked
                   ? [...current, contact.id] : current.filter(id => id !== contact.id))} />
               <ProfileAvatar person={contact} presence={presence} />
-              <span className="person-copy"><strong><bdi>{contact.name}</bdi></strong>
-                {contact.username && <small><bdi>{contact.username}</bdi></small>}
+              <span className="flex-1 grid min-w-0 gap-0">
+                <strong className="truncate min-w-0 text-[13px] font-semibold"><bdi>{contact.name}</bdi></strong>
+                {contact.username && <small className="truncate min-w-0 text-muted text-[12px]"><bdi>{contact.username}</bdi></small>}
               </span>
             </label>)}
           </div>}
-        {changed && <div className="recipient-change" role="status">
+        {changed && <div className="m-0 text-muted text-[13px] grid [justify-items:start] gap-[5px]" role="status">
           {t.recipientsChanged}
           <Button type="button" size="1" variant="soft" disabled={busy} onClick={() => {
             setSelected(availableSelection);
@@ -94,7 +97,7 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
         {(error || tooLong || tooMany) && <p className="inline-error" role="alert">
           {error || (tooLong ? t.longMessage : t.memberLimit)}
         </p>}
-        <div className="recipient-buttons">
+        <div className="flex items-center gap-2 [justify-content:end]">
           <Button type="button" color="gray" variant="soft" disabled={busy} onClick={onClose}>{t.close}</Button>
           <Button type="submit" className="primary" loading={busy} disabled={!canSubmit || busy}>
             {broadcast ? t.send : room ? t.save : t.create}

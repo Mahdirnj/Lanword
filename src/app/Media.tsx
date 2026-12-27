@@ -24,18 +24,18 @@ export function Gallery({ images, start, close, fa }: { images: Pick<Message,"id
   const move=(step:number)=>{if(images[index+step])setId(images[index+step].id);};
   const scale=(delta:number)=>setZoom(z=>Math.max(1,Math.min(5,z+delta)));
   return <Dialog.Root open onOpenChange={v=>{if(!v) close();}}>
-    <Dialog.Content className="gallery" aria-describedby={undefined} onKeyDown={e=>{
+    <Dialog.Content className="gallery [&_:is(h1,h2)]:truncate" aria-describedby={undefined} onKeyDown={e=>{
       if(e.key==="ArrowLeft")move(-1);
       if(e.key==="ArrowRight")move(1);
       if(e.key==="+")scale(.5);
       if(e.key==="-")scale(-.5);
     }}>
       <Dialog.Title size="2" dir="auto">{message?.file?.name}</Dialog.Title>
-      <div className="gallery-image" onWheel={e=>{if(e.ctrlKey){e.preventDefault();scale(e.deltaY<0?.5:-.5);}}}>
-        {message && src ? <img src={src} style={{width:zoom*100+"%",height:zoom*100+"%"}} alt={message.file?.name} onDoubleClick={()=>setZoom(zoom===1?2:1)} /> :
+      <div className="w-full h-[65dvh] overflow-auto [direction:ltr] bg-canvas" onWheel={e=>{if(e.ctrlKey){e.preventDefault();scale(e.deltaY<0?.5:-.5);}}}>
+        {message && src ? <img className="object-contain max-w-none" src={src} style={{width:zoom*100+"%",height:zoom*100+"%"}} alt={message.file?.name} onDoubleClick={()=>setZoom(zoom===1?2:1)} /> :
           message && src===undefined ? <Spinner/> : fa?"تصویر در دسترس نیست":"Image unavailable"}
       </div>
-      <div className="gallery-controls" dir="ltr">
+      <div className="flex items-center justify-center gap-3.5 mt-3.5 text-[12px]" dir="ltr">
         <ToolButton label={fa?"قبلی":"Previous"} disabled={index<=0} onClick={()=>move(-1)}><ChevronLeftIcon/></ToolButton>
         {index+1}/{images.length}
         <ToolButton label={fa?"بعدی":"Next"} disabled={index===images.length-1} onClick={()=>move(1)}><ChevronRightIcon/></ToolButton>
@@ -65,7 +65,9 @@ export function EmojiPicker({fa,pick}:{fa:boolean;pick:(emoji:string)=>void}){
   const matches=symbols.filter(s=>s.includes(query.trim().toLowerCase())).map(s=>s.split(" ")[0]);
   const frequent=matches.filter(e=>counts[e]).sort((a,b)=>counts[b]-counts[a]).slice(0,7);
   function grid(items:string[]){
-    return <div className="emoji-grid">{items.map(emoji=><button type="button" key={emoji} onClick={()=>{
+    return <div className="emoji-grid grid grid-cols-[repeat(7,1fr)] gap-0.5">{items.map(emoji=><button className="motion-safe:[transition:transform_230ms_var(--ease)]
+      motion-safe:hover:transform-[translateY(-2px)_scale(1.07)] w-8 h-8.5 rounded-[8px]
+      [font:20px_'Segoe_UI_Emoji',sans-serif] hover:bg-soft" type="button" key={emoji} onClick={()=>{
       pick(emoji);
       const next={...counts,[emoji]:(counts[emoji]||0)+1};
       setCounts(next);

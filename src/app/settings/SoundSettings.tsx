@@ -48,21 +48,22 @@ export function SoundSettings({ sounds, change, t }: {
     }
   }
 
-  return <section className="sound-events" aria-label={t.soundEvents}>
-    <h3>{t.soundEvents}</h3>
+  return <section className="px-4" aria-label={t.soundEvents}>
+    <h3 className="m-0 mb-1 text-[13px] font-semibold text-muted">{t.soundEvents}</h3>
     {soundEvents.map(sound => {
       const label = t.soundLabels[sound];
       const path = sounds.custom[sound];
       const active = previewing === sound;
-      return <div key={sound} className="sound-row">
-        <IconButton type="button" className="sound-preview" radius="full" variant={active ? "solid" : "soft"}
+      return <div key={sound} className="[&+&]:[border-top:1px_solid_var(--line)] [&:has(:disabled[role=switch])_label]:cursor-default
+        [&:has(:disabled[role=switch])_label]:text-muted [&>button]:shrink-0 flex items-center gap-3 min-h-11.5">
+        <IconButton type="button" className="size-7.5! rounded-[50%]! flex-none text-accent-text! [&.rt-variant-solid]:text-white! [&_svg]:size-[15px] [&_svg]:pointer-events-none" radius="full" variant={active ? "solid" : "soft"}
           title={t.previewSound} aria-label={t.previewSound + " · " + label}
           onClick={() => void preview(sound)}>
           {active ? <SpeakerLoudIcon /> : <PlayIcon />}
         </IconButton>
-        <div className="sound-name">
-          <label htmlFor={sound}>{label}</label>
-          {path && <small dir="auto" title={path}>{path.split(/[\\/]/).pop()}</small>}
+        <div className="flex-1 min-w-0 text-[14px]">
+          <label className="flex items-center gap-3 cursor-pointer" htmlFor={sound}>{label}</label>
+          {path && <small className="truncate block text-muted" dir="auto" title={path}>{path.split(/[\\/]/).pop()}</small>}
         </div>
         {path && <IconButton type="button" variant="ghost" title={t.restoreDefault} aria-label={t.restoreDefault + " · " + label}
           onClick={() => assign(sound)}><ResetIcon /></IconButton>}

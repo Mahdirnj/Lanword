@@ -24,7 +24,7 @@ export function MessageMenu({ children, m, language, reply, open, react, t }: {
   return <ContextMenu.Root>
     <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
     <CompactMenu>
-      <div className="reaction-picker">{["👍","❤️","😂","👏","😮","😢","🙏","🔥"].map(emoji =>
+      <div className="reaction-picker [&_[role=menuitem]]:p-[3px] [&_[role=menuitem]]:text-[17px] flex items-center gap-[3px]">{["👍","❤️","😂","👏","😮","😢","🙏","🔥"].map(emoji =>
         <ContextMenu.Item key={emoji} onSelect={() => react("react", emoji)}>{emoji}</ContextMenu.Item>)}</div>
       <ContextMenu.Separator />
       <ContextMenu.Item onSelect={reply}>{t.reply}</ContextMenu.Item>
@@ -95,17 +95,17 @@ export function MessageDialog({ panel, peer, calendar, language, t, conversation
     return run(id === PUBLIC_CHAT || id.startsWith("room-") ? "send_shared" : "send_message", { peer:id, text:m.text });
   }
   return <Dialog.Root open onOpenChange={v => { if (!v && !busy) close(); }}>
-    <Dialog.Content className="message-dialog" maxWidth="430px" aria-describedby={undefined}>
+    <Dialog.Content className="[&_small]:text-muted [&_small]:block [&_small]:text-[12px] [&_small]:my-1" maxWidth="430px" aria-describedby={undefined}>
       <Dialog.Title size="4">{l[mode]}</Dialog.Title>
       {["search","pins","forward"].includes(mode) && <TextField.Root autoFocus placeholder={l[mode]} value={text} onChange={e => setText(e.target.value)} />}
       {(mode === "schedule" || mode === "edit") && <TextArea autoFocus dir="auto" rows={4} maxLength={12000} value={text} onChange={e => setText(e.target.value)} />}
       {mode === "schedule" && <>
-        <input aria-label={l.schedule} className="schedule-date" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} />
+        <input aria-label={l.schedule} className="bg-surface text-ink [border:1px_solid_var(--line)] p-2 rounded-[6px] my-2.5" type="datetime-local" value={date} onChange={e => setDate(e.target.value)} />
         <small>{l.scheduleHint}</small>
       </>}
-      {mode === "paste" && <img src={panel.image} alt={l.paste} />}
+      {mode === "paste" && <img className="max-w-full max-h-[45vh] object-contain" src={panel.image} alt={l.paste} />}
       {mode === "remove" && <p dir="auto">{m?.file ? l.removeHint : m?.text.slice(0,200)}</p>}
-      {mode === "info" && m && <div className="message-details">
+      {mode === "info" && m && <div>
         <p>{m.outgoing ? l.sent : t.conversation} · {time(m.time)}</p>
         {m.deliveredAt && <p>{l.delivered} · {time(m.deliveredAt)}</p>}
         {m.seenAt && <p>{l.seen} · {time(m.seenAt)}</p>}
@@ -115,7 +115,10 @@ export function MessageDialog({ panel, peer, calendar, language, t, conversation
         </div>)}
         {m.edited && <p>{l.edited} · {time(m.edited)}</p>}
       </div>}
-      <div className="message-results">
+      <div className="[&>:is(button,div)]:block [&>:is(button,div)]:text-start [&>:is(button,div)]:w-full
+        [&>:is(button,div)]:px-1.5 [&>:is(button,div)]:py-2.5
+        [&>:is(button,div)]:[border-bottom:1px_solid_var(--line)] [&>:is(button,div)]:wrap-anywhere
+        [&>button:hover]:bg-soft max-h-[45vh] overflow-y-auto">
         {mode === "forward" && targets.map(c => <button key={c.id} disabled={busy} onClick={() => forward(c.id)}>{c.name || t.chatRoom}</button>)}
         {items.map(item => mode === "schedule" ? <div key={item.id}><bdi>{item.text}</bdi><small>{time(item.time)}</small>
           <Button size="1" variant="soft" color="red" disabled={busy} onClick={() => run("schedule", { peer, cancel:item.id, due:0, text:"" })}>{l.cancel}</Button></div>

@@ -59,10 +59,10 @@ export function TransferMeter({chat,id,outgoing,size,progress,fa,sharedUpload,la
   const bytes=streams.length?Math.min(...streams.map(s=>s.bytes)):progress;
   const eta=Math.max(...streams.map(s=>(size-s.bytes)/s.rate));
   const pct=Math.min(100,Math.floor(bytes*100/Math.max(1,size)));
-  return <div className="transfer-state">
+  return <div className="text-[12px] [color:var(--caption)] mx-0 my-2 [&_progress]:block [&_progress]:w-full [&_progress]:mt-1.5 [&_progress]:accent-accent">
     <span>{sharedUpload ? (fa?"در حال ارسال":"Uploading")+" · "+streams.length : label} · <bdi>{pct}%</bdi></span>
     <progress aria-label={label} max={Math.max(1,size)} value={bytes}/>
-    {speed>0 && bytes<size && <div className="transfer-stats">
+    {speed>0 && bytes<size && <div className="[&>bdi]:text-accent-text [&>bdi]:font-semibold flex justify-between [gap:4px_12px] flex-wrap text-[11px] tabular-nums mt-[5px]">
       <bdi dir="ltr">{fileSize(speed)}/s</bdi>
       {Number.isFinite(eta) && <span>{remaining(eta,fa)}</span>}
     </div>}

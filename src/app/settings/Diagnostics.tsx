@@ -33,10 +33,13 @@ export function NetworkHealth({ language }: Props) {
   const status = data.error ? t.networkError : offline ? (fa ? "شبکهٔ محلی در دسترس نیست" : "No LAN interface")
     : data.retrying ? (fa ? "تلاش برای اتصال مجدد" : "Reconnecting")
     : data.peers ? (fa ? "شبکه فعال است" : "LAN active") : (fa ? "آماده، بدون کاربر دیگر" : "Ready · No peers");
-  return <section className="diagnostics">
-    <strong role="status" data-health={offline ? "error" : data.retrying ? "retry" : "ready"}>{status}</strong>
+  return <section className="p-3.5 [margin-block-end:18px] [border:1px_solid_var(--line)] rounded-[12px] bg-surface text-[13px]">
+    <strong className="before:size-2 before:[content:''] before:inline-block before:me-2 before:rounded-[50%]
+      before:[background:var(--green-9)] data-[health=retry]:before:[background:var(--amber-9)]
+      data-[health=error]:before:[background:var(--red-9)]" role="status" data-health={offline ? "error" : data.retrying ? "retry" : "ready"}>{status}</strong>
     {data.error && <p className="inline-error" dir="auto">{data.error}</p>}
-    <dl>
+    <dl className="grid grid-cols-[1fr_minmax(0,auto)] [gap:7px_16px] my-3 [&_dt]:text-muted [&_dd]:m-0 [&_dd]:text-end
+      [&_dd]:wrap-anywhere [&_dd]:tabular-nums">
       <dt>IPv4</dt><dd dir="ltr">{data.addresses.join(", ") || "—"}</dd>
       <dt>{t.peers}</dt><dd>{data.peers.toLocaleString(language)}</dd>
       <dt>{fa ? "اتصال‌های در حال تلاش مجدد" : "Peers retrying"}</dt><dd>{data.retrying.toLocaleString(language)}</dd>
@@ -66,11 +69,12 @@ export function StorageUsage({ language }: Props) {
     return <bdi dir="ltr">{(bytes / 1024 ** unit).toLocaleString(language, { maximumFractionDigits: 1 })} {["B","KiB","MiB","GiB"][unit]}</bdi>;
   }
   const clean = fa ? "پاک‌سازی کش" : "Clear cache";
-  return <section className="diagnostics" aria-busy={busy}>
+  return <section className="p-3.5 [margin-block-end:18px] [border:1px_solid_var(--line)] rounded-[12px] bg-surface text-[13px]" aria-busy={busy}>
     <strong>{fa ? "فضای محلی برنامه" : "Local app storage"}</strong>
     {usage && <>
-      <b className="usage-total">{size(usage.database + usage.attachments + usage.cache)}</b>
-      <dl>
+      <b className="block text-[22px] text-accent-text [margin-block-start:6px]">{size(usage.database + usage.attachments + usage.cache)}</b>
+      <dl className="grid grid-cols-[1fr_minmax(0,auto)] [gap:7px_16px] my-3 [&_dt]:text-muted [&_dd]:m-0 [&_dd]:text-end
+        [&_dd]:wrap-anywhere [&_dd]:tabular-nums">
         <dt>{fa ? "پایگاه داده" : "Database"}</dt><dd>{size(usage.database)}</dd>
         <dt>{fa ? "پیوست‌های داخلی" : "Stored attachments"}</dt><dd>{size(usage.attachments)}</dd>
         <dt>{fa ? "کش فایل‌های بازشده" : "Opened file cache"}</dt><dd>{size(usage.cache)}</dd>
