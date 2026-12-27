@@ -268,7 +268,7 @@ fn prune_messages(db: &Connection, room: &Room, local: &str) -> Result<()> {
         params![room.id,room.visible(local,departure(db,&room.id)?),serde_json::to_string(&room.members)?],
     )?;
     db.execute(
-        "DELETE FROM outbox WHERE json_extract(packet,'$.Shared.room')=?1
+        "DELETE FROM outbox WHERE coalesce(json_extract(packet,'$.Shared.room'),json_extract(packet,'$.Change.room'))=?1
          AND (?2=0 OR peer NOT IN (SELECT value FROM json_each(?3)))",
         params![
             room.id,
@@ -284,6 +284,8 @@ pub fn send(
     room: String,
     text: &str,
     offer: Option<(Uuid, Attachment)>,
+    reply: Option<Uuid>,
+    scheduled: Option<Uuid>,
 ) -> Result<()> {
     let public_peers = if room == PUBLIC {
         Some(state.reachable_peers())
@@ -315,10 +317,17 @@ pub fn send(
     }
     let (id, file) = match offer {
         Some((id, file)) => (id, Some(file)),
-        None => (Uuid::new_v4(), None),
+        None => (scheduled.unwrap_or_else(Uuid::new_v4), None),
     };
     let transaction = store.connection.transaction()?;
+    if scheduled.is_some() && transaction.execute("DELETE FROM scheduled WHERE id=?1", [id])? == 0 {
+        return Ok(());
+    }
     append(&transaction, &room, id, true, &author, text)?;
+    transaction.execute(
+        "INSERT INTO extras(chat,id,outgoing,sender,reply) VALUES(?1,?2,1,?3,?4)",
+        params![room, id, state.id, reply],
+    )?;
     if let Some(file) = &file {
         // One local copy, independent authorization and progress for every recipient.
         transfer(&transaction, &room, &room, id, true, file)?;
@@ -327,6 +336,7 @@ pub fn send(
         }
     }
     let packet = Packet::Shared {
+        reply,
         file,
         room,
         id,
@@ -335,11 +345,17 @@ pub fn send(
         revision,
     };
     for peer in recipients.iter().filter(|id| **id != state.id) {
+        transaction.execute(
+            "INSERT INTO audience(id,peer) VALUES(?1,?2)",
+            params![id, peer],
+        )?;
         Store::queue(&transaction, peer, &packet)?;
     }
     transaction.commit()?;
     drop(store);
-    for id in &recipients { state.wake(id); }
+    for id in &recipients {
+        state.wake(id);
+    }
     Ok(())
 }
 
@@ -383,6 +399,7 @@ pub fn receive(
     text: &str,
     revision: u32,
     file: Option<&Attachment>,
+    reply: Option<Uuid>,
 ) -> Result<Received> {
     text_message(text, true)?;
     if file.is_some_and(|f| {
@@ -418,6 +435,10 @@ pub fn receive(
     if !append(&tx, room, id, false, author, text)? {
         return Ok(Received::Duplicate);
     }
+    tx.execute(
+        "INSERT INTO extras(chat,id,outgoing,sender,reply) VALUES(?1,?2,0,?3,?4)",
+        params![room, id, peer, reply],
+    )?;
     if let Some(file) = file {
         transfer(&tx, room, peer, id, false, file)?;
     }
@@ -442,9 +463,9 @@ fn append(
 pub fn timeline(db: &Connection, room: &str, limit: u32) -> Result<Vec<Message>> {
     let mut statement = db.prepare(
         "SELECT s.id,s.outgoing,s.author,s.text,s.time,s.read,m.peer,m.file,m.transfer,m.progress
-         FROM shared_messages s LEFT JOIN messages m
+         FROM shared_visible s LEFT JOIN messages m
          ON m.room=s.room AND m.id=s.id AND m.outgoing=s.outgoing AND (s.outgoing=0 OR m.peer=s.room)
-         WHERE s.room=?1 ORDER BY s.time DESC,s.rowid DESC LIMIT ?2",
+         WHERE s.room=?1 ORDER BY s.time DESC,s.seq DESC LIMIT ?2",
     )?;
     let mut result = statement
         .query_map(params![room, limit], |row| {

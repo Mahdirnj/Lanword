@@ -91,11 +91,11 @@ fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
     let mut conversations = Vec::new();
     for (id, contact) in contacts {
         let (last, last_file, time) = store.connection.query_row(
-            "SELECT text,file IS NOT NULL,time FROM messages WHERE room IS NULL AND peer=?1 ORDER BY time DESC,rowid DESC LIMIT 1",
+            "SELECT text,file IS NOT NULL,time FROM direct_visible WHERE peer=?1 ORDER BY time DESC,seq DESC LIMIT 1",
             [&id], |r| Ok((Some(r.get(0)?), r.get(1)?, Some(r.get(2)?))),
         ).optional()?.unwrap_or((None, false, None));
-        let unread = store.connection.query_row(
-            "SELECT count(*) FROM messages WHERE room IS NULL AND peer=?1 AND outgoing=0 AND delivery='delivered'",
+        let unread:u32 = store.connection.query_row(
+            "SELECT count(*) FROM direct_visible WHERE peer=?1 AND outgoing=0 AND delivery='delivered'",
             [&id],
             |r| r.get(0),
         )?;
@@ -111,7 +111,7 @@ fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
         conversations.push(Conversation {
             contact,
             presence: active.get(&id).map_or(Presence::Offline, |p| p.presence),
-            unread,
+            unread: unread.max(u32::from(store.config(&format!("unread:{id}"))?.is_some())),
             typing: typing.contains_key(&id),
             last,
             last_file,
@@ -127,10 +127,10 @@ fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
     }
     let mut statement = store.connection.prepare(
         "SELECT r.detail, m.text, COALESCE(m.time,r.created), COALESCE(p.pinned,0), COALESCE(p.muted,0),
-                (SELECT count(*) FROM shared_messages WHERE room=r.id AND read=0)
+                (SELECT count(*) FROM shared_visible WHERE room=r.id AND read=0)
          FROM rooms r
-         LEFT JOIN shared_messages m ON m.rowid=(
-           SELECT rowid FROM shared_messages WHERE room=r.id ORDER BY time DESC,rowid DESC LIMIT 1
+         LEFT JOIN shared_visible m ON m.seq=(
+           SELECT seq FROM shared_visible WHERE room=r.id ORDER BY time DESC,seq DESC LIMIT 1
          )
          LEFT JOIN preferences p ON p.peer=r.id WHERE ?1 IS NULL OR r.id=?1",
     )?;
@@ -145,14 +145,16 @@ fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
         conversations.push(Conversation {
             contact: Contact {
                 personal: Personal::default(),
-                id: room.id,
+                id: room.id.clone(),
                 name: room.name,
                 username: String::new(),
                 avatar: 0,
                 photo: None,
             },
             presence: Presence::Offline,
-            unread: row.get(5)?,
+            unread: row.get::<_, u32>(5)?.max(u32::from(
+                store.config(&format!("unread:{}", room.id))?.is_some(),
+            )),
             typing: false,
             last: row.get(1)?,
             last_file: false,
@@ -184,7 +186,7 @@ fn load_snapshot(state: &Lanword, only: Option<&str>) -> Result<Snapshot> {
         network_error: state.network_error.lock().unwrap().clone(),
         local_test: state.local_test.is_some(),
         public_unread: store.connection.query_row(
-            "SELECT count(*) FROM shared_messages WHERE room=?1 AND read=0",
+            "SELECT count(*) FROM shared_visible WHERE room=?1 AND read=0",
             [rooms::PUBLIC],
             |r| r.get(0),
         )?,
@@ -197,8 +199,8 @@ pub fn snapshot(state: AppState<'_>, only: Option<String>) -> Reply<Snapshot> {
 }
 
 #[tauri::command]
-pub fn timeline(state: AppState<'_>, peer: String, limit: u32) -> Reply<Vec<Message>> {
-    reply(state.store.lock().unwrap().timeline(&peer, limit.max(60)))
+pub fn timeline(state: AppState<'_>, peer: String, limit: u32) -> Reply<Vec<serde_json::Value>> {
+    reply(crate::actions::timeline(&state, &peer, limit.max(60)))
 }
 
 #[tauri::command]
@@ -485,8 +487,21 @@ pub fn create_room(
 }
 
 #[tauri::command]
-pub fn send_shared(app: AppHandle, state: AppState<'_>, peer: String, text: String) -> Reply<()> {
-    reply(rooms::send(&state, peer.clone(), &text, None))?;
+pub fn send_shared(
+    app: AppHandle,
+    state: AppState<'_>,
+    peer: String,
+    text: String,
+    reply_to: Option<Uuid>,
+) -> Reply<()> {
+    reply(rooms::send(
+        &state,
+        peer.clone(),
+        &text,
+        None,
+        reply_to,
+        None,
+    ))?;
     let _ = app.emit("lanword-change", &peer);
     Ok(())
 }
@@ -534,13 +549,30 @@ pub fn read_messages(
             .unwrap()
             .mark_read(&peer, &ids[..ids.len().min(3000)]),
     )?;
-    state.wake(&peer);
+    if rooms::is_shared(&peer) {
+        state.wake_all();
+    } else {
+        state.wake(&peer);
+    }
     let _ = window.emit("lanword-change", &peer);
     Ok(true)
 }
 
 #[tauri::command]
 pub fn active_chat(window: WebviewWindow, state: AppState<'_>, peer: Option<String>) {
+    if let Some(id) = &peer {
+        if state
+            .store
+            .lock()
+            .unwrap()
+            .connection
+            .execute("DELETE FROM config WHERE key=?1", [format!("unread:{id}")])
+            .unwrap_or(0)
+            > 0
+        {
+            let _ = window.emit("lanword-change", id);
+        }
+    }
     let mut active = state.active.lock().unwrap();
     if let Some(peer) = peer {
         active.insert(window.label().into(), peer);
@@ -670,7 +702,7 @@ pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Rep
     })())
 }
 
-fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
+pub(crate) fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
     if peer == rooms::PUBLIC {
         return Ok(());
     }
@@ -682,8 +714,12 @@ fn known_conversation(state: &Lanword, peer: &str) -> Result<()> {
 }
 
 fn place_window(window: &WebviewWindow) -> tauri::Result<()> {
-    let Some(main) = window.app_handle().get_webview_window("main") else { return Ok(()) };
-    let Some(monitor) = main.current_monitor()? else { return Ok(()) };
+    let Some(main) = window.app_handle().get_webview_window("main") else {
+        return Ok(());
+    };
+    let Some(monitor) = main.current_monitor()? else {
+        return Ok(());
+    };
     let area = monitor.work_area();
     let pos = main.outer_position()?;
     let parent = main.outer_size()?;
@@ -695,9 +731,17 @@ fn place_window(window: &WebviewWindow) -> tauri::Result<()> {
     let max_y = top + (area.size.height.saturating_sub(size.height)) as i32;
     let right = pos.x + parent.width as i32 + gap;
     let before = pos.x - size.width as i32 - gap;
-    let x = if right <= max_x { right } else if before >= left { before }
-        else { pos.x + (parent.width as i32 - size.width as i32) / 2 };
-    window.set_position(tauri::PhysicalPosition::new(x.clamp(left,max_x),pos.y.clamp(top,max_y)))
+    let x = if right <= max_x {
+        right
+    } else if before >= left {
+        before
+    } else {
+        pos.x + (parent.width as i32 - size.width as i32) / 2
+    };
+    window.set_position(tauri::PhysicalPosition::new(
+        x.clamp(left, max_x),
+        pos.y.clamp(top, max_y),
+    ))
 }
 
 #[tauri::command]
@@ -721,7 +765,13 @@ pub fn close_chat_window(window: WebviewWindow) -> Reply<()> {
 }
 
 #[tauri::command]
-pub fn preference(app: AppHandle, state: AppState<'_>, peer: String, pinned: bool, muted: bool) -> Reply<()> {
+pub fn preference(
+    app: AppHandle,
+    state: AppState<'_>,
+    peer: String,
+    pinned: bool,
+    muted: bool,
+) -> Reply<()> {
     reply((|| {
         known_conversation(&state, &peer)?;
         state.store.lock().unwrap().connection.execute(
@@ -758,25 +808,60 @@ async fn worker<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'st
         .map_err(|error| error.to_string())?
 }
 
+struct ClipboardFile(PathBuf);
+impl Drop for ClipboardFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 #[tauri::command]
 pub async fn offer_file(
     app: AppHandle,
     state: AppState<'_>,
     peer: String,
     path: Option<PathBuf>,
+    forwarded: Option<(String, Uuid, bool)>,
+    image: Option<String>,
 ) -> Reply<()> {
     let state = state.inner().clone();
     worker(move || {
         known_conversation(&state, &peer)?;
-        let source = match path {
-            Some(path) => path,
-            None => {
-                let Some(path) = app.dialog().file().blocking_pick_file() else {
-                    return Ok(());
-                };
-                path.into_path()?
+        let mut override_name = None;
+        let mut temporary = None;
+        let source = if let Some((from, id, out)) = forwarded {
+            let (source, info) = attachment(&state, &from, id, out)?;
+            override_name = Some(safe_file_name(&info.name));
+            source
+        } else if let Some(data) = image {
+            if data.len() > 24 * 1024 * 1024 {
+                return Err("Image too large".into());
+            }
+            let bytes = STANDARD.decode(data)?;
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return Err("Invalid PNG".into());
+            }
+            let file = state
+                .store
+                .lock()
+                .unwrap()
+                .root
+                .join(format!("Clipboard-{}.png", Uuid::new_v4()));
+            temporary = Some(ClipboardFile(file.clone()));
+            fs::write(&file, bytes)?;
+            file
+        } else {
+            match path {
+                Some(path) => path,
+                None => {
+                    let Some(path) = app.dialog().file().blocking_pick_file() else {
+                        return Ok(());
+                    };
+                    path.into_path()?
+                }
             }
         };
+        let _cleanup = temporary;
         if !local_path(&source) || !local_path(&source.canonicalize()?) {
             return Err("select a local file".into());
         }
@@ -791,6 +876,7 @@ pub async fn offer_file(
             .and_then(|name| name.to_str())
             .ok_or("invalid file name")?
             .to_owned();
+        let name = override_name.unwrap_or(name);
         if name.len() > 512 {
             return Err("file name is too long".into());
         }
@@ -814,11 +900,24 @@ pub async fn offer_file(
             let _ = fs::remove_file(&partial);
         }
         copied?;
-        let attachment = Attachment { name, size, mime: mime(&source).into() };
+        let attachment = Attachment {
+            mime: mime(Path::new(&name)).into(),
+            name,
+            size,
+        };
         if rooms::is_shared(&peer) {
             let name = attachment.name.clone();
-            let result = rooms::send(&state, peer.clone(), &name, Some((id, attachment)));
-            if result.is_err() { let _ = fs::remove_file(file); }
+            let result = rooms::send(
+                &state,
+                peer.clone(),
+                &name,
+                Some((id, attachment)),
+                None,
+                None,
+            );
+            if result.is_err() {
+                let _ = fs::remove_file(file);
+            }
             if result.is_ok() {
                 let _ = app.emit("lanword-change", &peer);
             }

@@ -86,9 +86,24 @@ impl Store {
                 author TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, read INTEGER NOT NULL,
                 PRIMARY KEY(room, id)
             );
+            CREATE TABLE IF NOT EXISTS extras(
+                chat TEXT, id BLOB, outgoing INTEGER, sender TEXT, reply BLOB, edited INTEGER,
+                hidden INTEGER DEFAULT 0, pinned INTEGER DEFAULT 0, delivered INTEGER, seen INTEGER,
+                PRIMARY KEY(chat,id,outgoing));
+            CREATE TABLE IF NOT EXISTS reactions(chat TEXT,id BLOB,outgoing INTEGER,actor TEXT,emoji TEXT,PRIMARY KEY(chat,id,outgoing,actor));
+            CREATE TABLE IF NOT EXISTS scheduled(id BLOB PRIMARY KEY,peer TEXT,text TEXT,due INTEGER);
+            CREATE TABLE IF NOT EXISTS audience(id BLOB,peer TEXT,delivered INTEGER,seen INTEGER,PRIMARY KEY(id,peer));
+            CREATE VIEW IF NOT EXISTS direct_visible AS SELECT rowid AS seq,* FROM messages m WHERE room IS NULL AND NOT EXISTS
+                (SELECT 1 FROM extras e WHERE e.chat=m.peer AND e.id=m.id AND e.outgoing=m.outgoing AND e.hidden=1);
+            CREATE VIEW IF NOT EXISTS shared_visible AS SELECT rowid AS seq,* FROM shared_messages s WHERE NOT EXISTS
+                (SELECT 1 FROM extras e WHERE e.chat=s.room AND e.id=s.id AND e.outgoing=s.outgoing AND e.hidden=1);
             CREATE INDEX IF NOT EXISTS shared_timeline ON shared_messages(room, time);
         ")?;
-        if connection.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='room')", [], |row| row.get::<_,bool>(0))? {
+        if connection.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='room')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
             connection.execute_batch("ALTER TABLE messages ADD COLUMN room TEXT")?;
         }
         connection.execute_batch("CREATE INDEX IF NOT EXISTS shared_transfer ON messages(room,id,outgoing) WHERE room IS NOT NULL")?;
@@ -128,7 +143,9 @@ impl Store {
     }
 
     pub fn contacts(&self, only: Option<&str>) -> Result<Vec<Contact>> {
-        let mut statement = self.connection.prepare("SELECT profile FROM contacts WHERE ?1 IS NULL OR id=?1")?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT profile FROM contacts WHERE ?1 IS NULL OR id=?1")?;
         let rows = statement.query_map([only], |r| r.get::<_, String>(0))?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
@@ -170,7 +187,7 @@ impl Store {
             return rooms::timeline(&self.connection, peer, limit);
         }
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {MESSAGE_FIELDS} FROM messages WHERE room IS NULL AND peer=?1 ORDER BY time DESC,rowid DESC LIMIT ?2"
+            "SELECT {MESSAGE_FIELDS} FROM direct_visible WHERE peer=?1 ORDER BY time DESC,seq DESC LIMIT ?2"
         ))?;
         let mut result = statement
             .query_map(params![peer, limit], message)?
@@ -210,13 +227,22 @@ impl Store {
         Ok(())
     }
 
-    pub fn controls(&self, peer: &str, managed_rooms: bool) -> Result<Vec<(i64, Packet)>> {
+    pub fn controls(
+        &self,
+        peer: &str,
+        managed_rooms: bool,
+        actions: bool,
+    ) -> Result<Vec<(i64, Packet)>> {
         let mut statement = self
             .connection
             .prepare("SELECT seq,packet FROM outbox WHERE peer=?1
+                AND (?3 OR json_type(packet,'$.Change') IS NULL)
+                AND (json_type(packet,'$.Change') IS NULL OR NOT EXISTS(
+                  SELECT 1 FROM messages m WHERE m.peer=?1 AND m.outgoing=1 AND m.delivery='queued'
+                  AND hex(m.id)=upper(replace(json_extract(packet,'$.Change.id'),'-',''))))
                 AND (?2 OR (json_type(packet,'$.RoomUpdate') IS NULL AND json_type(packet,'$.RoomLeave') IS NULL))
                 ORDER BY CASE WHEN json_extract(packet,'$.Shared.room')='public' THEN 0 ELSE 1 END, seq LIMIT 30")?;
-        let rows = statement.query_map(params![peer, managed_rooms], |r| {
+        let rows = statement.query_map(params![peer, managed_rooms, actions], |r| {
             Ok((r.get(0)?, r.get::<_, String>(1)?))
         })?;
         rows.map(|row| {
@@ -230,10 +256,10 @@ impl Store {
         let transaction = self.connection.transaction()?;
         for id in ids {
             if rooms::is_shared(peer) {
-                transaction.execute(
-                    "UPDATE shared_messages SET read=1 WHERE room=?1 AND id=?2 AND outgoing=0",
+                if transaction.execute(
+                    "UPDATE shared_messages SET read=1 WHERE room=?1 AND id=?2 AND outgoing=0 AND read=0",
                     params![peer, id],
-                )?;
+                )?!=0 { crate::actions::shared_read(&transaction,peer,*id)?; }
                 continue;
             }
             if transaction.execute(
@@ -331,7 +357,8 @@ impl Store {
         if outgoing {
             let room: Option<String> = self.connection.query_row(
                 "SELECT room FROM messages WHERE peer=?1 AND outgoing=1 AND id=?2",
-                params![peer,id], |row| row.get(0),
+                params![peer, id],
+                |row| row.get(0),
             )?;
             return Ok(self.file(room.as_deref().unwrap_or(peer), id, true));
         }
@@ -415,6 +442,9 @@ impl Store {
             )?;
             direct + shared
         };
+        tx.execute_batch("DELETE FROM extras WHERE NOT EXISTS (SELECT 1 FROM messages WHERE peer=extras.chat AND room IS NULL AND id=extras.id AND outgoing=extras.outgoing) AND NOT EXISTS (SELECT 1 FROM shared_messages WHERE room=extras.chat AND id=extras.id);
+        DELETE FROM reactions WHERE NOT EXISTS (SELECT 1 FROM extras WHERE chat=reactions.chat AND id=reactions.id AND outgoing=reactions.outgoing);
+        DELETE FROM audience WHERE NOT EXISTS (SELECT 1 FROM shared_messages WHERE id=audience.id AND outgoing=1);")?;
         tx.commit()?;
         Ok(count)
     }

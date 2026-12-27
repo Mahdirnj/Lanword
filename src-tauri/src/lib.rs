@@ -1,3 +1,4 @@
+mod actions;
 mod alerts;
 mod commands;
 mod files;
@@ -71,6 +72,7 @@ pub fn run() {
                 }
             };
             app.manage(state.clone());
+            actions::start(app.handle().clone(),state.clone());
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 network::watch_power(&window);
@@ -211,6 +213,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             network::health::network_health,
             usage::storage_usage,
+            actions::audience,
+            actions::mark_unread,
+            actions::message_action,
+            actions::chat_items,
+            actions::schedule,
+            actions::draft,
             commands::snapshot,
             commands::open_settings,
             commands::check_update,

@@ -43,6 +43,8 @@ struct Beacon {
     running: Option<bool>,
     #[serde(default)]
     managed_rooms: bool,
+    #[serde(default)]
+    actions: bool,
 }
 
 #[derive(Clone)]
@@ -52,6 +54,7 @@ pub struct Peer {
     pub address: SocketAddr,
     pub shared_chats: bool,
     pub managed_rooms: bool,
+    actions: bool,
     seen: Instant,
     retrying: Arc<AtomicBool>,
     wake: Arc<Notify>,
@@ -267,6 +270,7 @@ fn discover(app: AppHandle, state: &Arc<Lanword>, socket: UdpSocket, port: u16) 
             port,
             running: Some(running),
             managed_rooms: true,
+            actions: true,
         };
         let frame = serde_json::to_vec(&beacon)?;
         if last.elapsed() >= Duration::from_secs(2) || frame != previous {
@@ -370,7 +374,7 @@ fn discover(app: AppHandle, state: &Arc<Lanword>, socket: UdpSocket, port: u16) 
             let retrying = old.map(|p| p.retrying.clone()).unwrap_or_default();
             let pending_typing = old.and_then(|p| p.pending_typing);
             let wake = if let Some(p) = old {
-                if p.address != address {
+                if p.address != address || p.actions != beacon.actions {
                     p.wake.notify_one();
                 }
                 p.wake.clone()
@@ -395,6 +399,7 @@ fn discover(app: AppHandle, state: &Arc<Lanword>, socket: UdpSocket, port: u16) 
                     retrying,
                     shared_chats: beacon.running == Some(true),
                     managed_rooms: beacon.managed_rooms,
+                    actions: beacon.actions,
                     seen: Instant::now(),
                     pending_typing,
                 },
@@ -641,7 +646,17 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                 }
                 channel.send(&Packet::Ack)?;
             }
+            Packet::Change(change) => {
+                let chat = change.room.clone().unwrap_or_else(|| peer.clone());
+                if crate::actions::incoming(state, &peer, &change)? {
+                    if let Some(app) = app {
+                        let _ = app.emit("lanword-change", &chat);
+                    }
+                }
+                channel.send(&Packet::Ack)?;
+            }
             Packet::Shared {
+                reply,
                 file,
                 room,
                 id,
@@ -658,6 +673,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                     &text,
                     revision,
                     file.as_ref(),
+                    reply,
                 )?;
                 if let Some(app) = app.filter(|_| matches!(received, rooms::Received::Inserted)) {
                     let _ = app.emit("lanword-change", &room);
@@ -670,6 +686,7 @@ fn handle(app: Option<&AppHandle>, state: &Lanword, stream: TcpStream) -> Result
                 })?;
             }
             Packet::Read(id) => {
+                crate::actions::receipt(state, &peer, id, true)?;
                 let changed = state.store.lock().unwrap().connection.execute(
                     "UPDATE messages SET delivery='read' WHERE peer=?1 AND id=?2 AND outgoing=1",
                     params![peer, id],
@@ -840,7 +857,10 @@ fn exchange(
     let id = &peer.contact.id;
     let (pending, controls) = {
         let store = state.store.lock().unwrap();
-        (store.pending(id)?, store.controls(id, peer.managed_rooms)?)
+        (
+            store.pending(id)?,
+            store.controls(id, peer.managed_rooms, peer.actions)?,
+        )
     };
     // Typing hints are transient. Never persist or retry them with the message queue.
     let typing = state
@@ -854,7 +874,7 @@ fn exchange(
         return Ok(());
     }
     let active = !pending.is_empty() || !controls.is_empty() || typing.is_some();
-    let another = pending.len() == 20 || controls.len() == 30;
+    let another = !pending.is_empty() || controls.len() == 30;
     let mut channel = match cached.take() {
         Some(c) => c,
         None => connect(state, peer)?,
@@ -889,8 +909,11 @@ fn exchange(
             reply: message.reply,
         })?;
         channel.ack()?;
+        crate::actions::receipt(state, id, message.id, false)?;
         state.store.lock().unwrap().connection.execute(
-            "UPDATE messages SET delivery='delivered' WHERE peer=?1 AND id=?2 AND outgoing=1 AND delivery='queued'",
+            "UPDATE messages SET delivery='delivered', text=CASE WHEN EXISTS(
+              SELECT 1 FROM extras WHERE chat=?1 AND id=?2 AND outgoing=1 AND hidden=1
+            ) THEN '' ELSE text END WHERE peer=?1 AND id=?2 AND outgoing=1 AND delivery='queued'",
             params![id, message.id],
         )?;
         let _ = app.emit("lanword-change", id);
@@ -920,7 +943,14 @@ fn send_control(state: &Lanword, channel: &mut Channel, seq: i64, packet: &Packe
     let transaction = store.connection.transaction()?;
     let removed = transaction.execute("DELETE FROM outbox WHERE seq=?1", [seq])?;
     match response {
-        Packet::Ack => {}
+        Packet::Ack => {
+            if let Packet::Shared { id, .. } = packet {
+                transaction.execute(
+                    "UPDATE audience SET delivered=coalesce(delivered,?3) WHERE id=?1 AND peer=?2",
+                    params![id, channel.peer, now()],
+                )?;
+            }
+        }
         Packet::RoomClosed if matches!(packet, Packet::Shared { .. }) => {
             if let Packet::Shared {
                 room,
@@ -1106,6 +1136,7 @@ mod tests {
         };
         let id = Uuid::new_v4();
         let message = Packet::Shared {
+            reply: None,
             file: None,
             room: room_id.clone(),
             id,
@@ -1127,6 +1158,7 @@ mod tests {
         let mut outside = local_channel(&other, &member, None).unwrap();
         outside
             .send(&Packet::Shared {
+                reply: None,
                 file: None,
                 room: room_id.clone(),
                 id: Uuid::new_v4(),
@@ -1145,7 +1177,10 @@ mod tests {
         assert_eq!(timeline[0].delivery, "delivered");
         store.mark_read(&room_id, &[id]).unwrap();
         assert_eq!(store.timeline(&room_id, 60).unwrap()[0].delivery, "read");
-        assert!(store.controls(&owner.id, true).unwrap().is_empty());
+        assert!(matches!(
+            store.controls(&owner.id, true, true).unwrap()[0].1,
+            Packet::Change(_)
+        ));
     }
 
     #[test]
@@ -1157,6 +1192,7 @@ mod tests {
         let id = Uuid::new_v4();
         let mut channel = local_channel(&sender, &receiver, None).unwrap();
         let offer = Packet::Shared {
+            reply: None,
             file: Some(Attachment {
                 name: "test.txt".into(),
                 size: 10,
@@ -1281,7 +1317,11 @@ mod tests {
         store.backup(&backup_path.0).unwrap();
         drop(store);
         let saved = Store::open(backup_path.0.clone()).unwrap();
-        let (seq, packet) = saved.controls(&alice.id, true).unwrap().pop().unwrap();
+        let (seq, packet) = saved
+            .controls(&alice.id, true, true)
+            .unwrap()
+            .pop()
+            .unwrap();
         assert!(seq > 0);
         assert!(matches!(packet, Packet::Read(id) if id == message.id));
         let mut channel = local_channel(&bob, &alice, None).unwrap();

@@ -157,3 +157,18 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.chat-tools, .reaction-picker, .reactions { display: flex; align-items: center; gap: 3px; }
+.chat-header .chat-tools .rt-IconButton { width: 28px; height: 30px; color: var(--muted); }
+.reaction-picker [role=menuitem] { padding: 3px; font-size: 17px; }
+.reactions { flex-wrap: wrap; margin-top: 5px; }
+.reactions button { padding: 2px 6px; border-radius: 12px; font-size: 12px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.reactions [aria-pressed=true], .bubble[data-highlight=true] { outline: 2px solid currentColor; }
+.bubble[data-highlight=true] { box-shadow: 0 0 0 5px var(--ring); }
+.message-dialog img { max-width: 100%; max-height: 45vh; object-fit: contain; }
+.message-dialog small { color: var(--muted); display: block; font-size: 12px; margin-block: 4px; }
+.schedule-date { background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 8px; border-radius: 6px; margin-block: 10px; }
+.message-results { max-height: 45vh; overflow-y: auto; }
+.message-results > :is(button,div) { display: block; text-align: start; width: 100%; padding: 10px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.message-results > button:hover { background: var(--soft); }
+@media (max-width: 420px) { .chat-header { gap: 4px; padding-inline: 8px; } }

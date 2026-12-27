@@ -198,7 +198,10 @@ pub enum Packet {
         room: String,
         joined: u32,
     },
+    Change(crate::actions::Change),
     Shared {
+        #[serde(default)]
+        reply: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<Attachment>,
         room: String,

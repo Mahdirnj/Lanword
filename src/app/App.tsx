@@ -29,6 +29,14 @@ export default function App() {
   const [chatOpenCount, setChatOpenCount] = useState(0);
   const [limit, setLimit] = useState(60);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!peer) return;
+    let active = true;
+    void invoke<string>("draft", { peer }).then(text => {
+      if (active && text) setDrafts(old => peer in old ? old : { ...old, [peer]: text });
+    }).catch(reason => setError(String(reason)));
+    return () => { active = false; };
+  }, [peer]);
   const [query, setQuery] = useState("");
   const [preferences, setPreferences] = useState<Settings>();
   const [setupLanguage, setSetupLanguage] = useState<Settings["language"]>();
@@ -238,8 +246,11 @@ export default function App() {
         conversation={conversation} conversations={snapshot.conversations} onChanged={() => void refresh()}
         publicCount={1 + snapshot.conversations.filter(item => item.sharedChats).length}
         onBack={chatWindow ? undefined : () => select(null)}
-        onLoad={() => setLimit(value => value + 60)} canLoad={messages.length >= limit}
-        draft={drafts[peer] ?? ""} onDraft={value => setDrafts(current => ({ ...current, [peer]: value }))} />}
+        onLoad={depth => setLimit(value => depth ? Math.max(depth, value) : value + 60)} canLoad={messages.length >= limit}
+        draft={drafts[peer] ?? ""} onDraft={value => {
+          setDrafts(current => ({ ...current, [peer]: value }));
+          void invoke("draft", { peer, text: value }).catch(reason => setError(String(reason)));
+        }} />}
       {snapshot && preferences && <SettingsPanel snapshot={snapshot} value={preferences} onChange={setPreferences} onClose={() => void invoke("close_chat_window").catch(reason => setError(String(reason)))} error={error}
         onSave={settings => action("set_settings", { settings })} onBackup={() => action("backup")} />}
     </div>

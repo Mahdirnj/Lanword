@@ -10,6 +10,8 @@ import {
 import { PUBLIC_CHAT, type Conversation, type Message, type Settings } from "./types";
 import type { Strings } from "./strings";
 import { Empty, GroupAvatar, ProfileAvatar, ToolButton, TypingIndicator } from "./ui";
+import { MessageDialog, MessageMenu, messageLabels, type Panel } from "./MessageTools";
+import { MagnifyingGlassIcon, DrawingPinIcon, CalendarIcon } from "@radix-ui/react-icons";
 import { RecipientDialog } from "./RecipientDialog";
 
 type Action = (command: string, args?: Record<string, unknown>, notice?: string) => Promise<boolean>;
@@ -81,11 +83,16 @@ function Attachment({ message, peer, t, action }: { message: Message; peer: stri
 
 export function Chat({ conversation, conversations, peer, messages, openCount, settings, t, action, onBack, onLoad, canLoad, draft, onDraft, publicCount, onChanged }: {
   conversation?: Conversation; peer: string; messages: Message[]; openCount: number; settings: Settings; t: Strings;
-  action: Action; onBack?: () => void; onLoad: () => void; canLoad: boolean; draft: string; onDraft: (value: string) => void;
+  action: Action; onBack?: () => void; onLoad: (depth?: number) => void; canLoad: boolean; draft: string; onDraft: (value: string) => void;
   publicCount: number;
   conversations: Conversation[];
   onChanged: () => void;
 }) {
+  const [pasteFailed,setPasteFailed] = useState(false);
+  const [panel,setPanel] = useState<Panel>();
+  const [target,setTarget] = useState<string>();
+  const [highlight,setHighlight] = useState<string>();
+  const labels = messageLabels[settings.language];
   const list = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const emojiCaret = useRef<number | null>(null);
@@ -131,6 +138,20 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     paddingEnd: 15,
     gap: 7,
   });
+  useLayoutEffect(() => {
+    if (!target) return;
+    const index = messages.findIndex(m => m.id === target);
+    if (index < 0) return;
+    virtual.scrollToIndex(index, { align: "center" });
+    setHighlight(target);
+    setTarget(undefined);
+  }, [target, messages, virtual]);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
   const rows = virtual.getVirtualItems();
   const firstRow = rows[0]?.index;
   const lastRow = rows[rows.length - 1]?.index;
@@ -228,7 +249,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
     stopTyping();
     setSending(true);
     try {
-      const sent = shared ? await action("send_shared", { peer, text: draft }) :
+      const sent = shared ? await action("send_shared", { peer, text: draft, replyTo: responding?.id ?? null }) :
         await action("send_message", { peer, text: draft, replyTo: responding?.id ?? null });
       if (sent) {
         onDraft(""); setResponding(null); setEmojiOpen(false);
@@ -237,6 +258,9 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
   }
 
   return <section className="chat-panel" aria-label={title}>
+    {panel && <MessageDialog panel={panel} peer={peer} t={t} language={settings.language} conversations={conversations}
+      action={action} close={() => setPanel(undefined)} draft={draft} clear={() => onDraft("")}
+      jump={(id, depth) => { setTarget(id); if (depth > messages.length) onLoad(depth + 20); }} />}
     <header className="chat-header">
       {onBack && <ToolButton className="back-button" label={t.back} onClick={onBack}><ArrowLeftIcon /></ToolButton>}
       {isPublic ? <span className="shared-icon" aria-hidden="true"><GlobeIcon /></span> : shared ? <GroupAvatar />
@@ -248,6 +272,11 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
         <small>{conversation?.typing ? <TypingIndicator label={t.typing} /> : isPublic ? `${publicCount.toLocaleString(settings.language)} ${t.available}`
           : shared ? conversation?.roomMembers != null && `${conversation.roomMembers.toLocaleString(settings.language)} ${t.members}`
           : <>{t[presence]} {person?.username && <>· <bdi>{person.username}</bdi></>}</>}</small>
+      </div>
+      <div className="chat-tools">
+        <ToolButton label={labels.search} onClick={() => setPanel({mode:"search"})}><MagnifyingGlassIcon /></ToolButton>
+        <ToolButton label={labels.pins} onClick={() => setPanel({mode:"pins"})}><DrawingPinIcon /></ToolButton>
+        <ToolButton label={labels.schedule} onClick={() => setPanel({mode:"schedule"})}><CalendarIcon /></ToolButton>
       </div>
       {conversation && <DropdownMenu.Root>
         <DropdownMenu.Trigger><ToolButton label={t.info}><DotsHorizontalIcon /></ToolButton></DropdownMenu.Trigger>
@@ -285,10 +314,15 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       {!messages.length && <Empty type="chat" title={shared ? title : t.newChat}>
         {isPublic ? t.publicHint : shared ? t.roomEmpty : t.newChatBody}
       </Empty>}
-      {canLoad && <Button className="load-older" size="1" variant="soft" onClick={onLoad}>{t.loadOlder}</Button>}
+      {canLoad && <Button className="load-older" size="1" variant="soft" onClick={() => onLoad()}>{t.loadOlder}</Button>}
       {rows.map(row => {
         const index = row.index;
         const message = messages[index];
+        const reply = () => { setResponding(message); textarea.current?.focus(); };
+        const change = (kind: string, value = "") => {
+          if (message.reactions.some(r => r.mine && r.emoji === value)) value = "";
+          void action("message_action", { peer, id:message.id, outgoing:message.outgoing, kind, value });
+        };
         const label = date.format(message.time);
         const prior = messages[index - 1];
         const newDay = !prior || date.format(prior.time) !== label;
@@ -298,12 +332,16 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
           {newDay && <div className="day-label">{date.format(Date.now()) === label ? t.today : label}</div>}
           <div className="message-row" data-outgoing={message.outgoing}
             data-unread={!message.outgoing && message.delivery === "delivered" ? message.id : undefined}>
-            <article className="bubble" data-size={settings.messageSize} data-file={Boolean(message.file)}>
+            <MessageMenu t={t} m={message} language={settings.language} reply={reply} react={change}
+              open={mode => setPanel({mode,message})}>
+            <article data-highlight={highlight === message.id} tabIndex={0} className="bubble" data-size={settings.messageSize} data-file={Boolean(message.file)}>
               {shared && !message.outgoing && message.author && <bdi className="message-author">{message.author}</bdi>}
               {quote && <blockquote dir="auto">{quote.text || quote.file?.name}</blockquote>}
               {!message.file && message.text && <p dir="auto">{message.text}</p>}
               {message.file && <Attachment message={message} peer={message.peer} t={t} action={action} />}
-              <footer>{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
+              {message.reactions.length > 0 && <div className="reactions">{message.reactions.map(r =>
+                <button key={r.emoji} aria-pressed={r.mine} onClick={() => change("react",r.emoji)}>{r.emoji} {r.count.toLocaleString(settings.language)}</button>)}</div>}
+              <footer>{message.pinned && <DrawingPinIcon />}{message.edited && <span>{labels.edited}</span>}{!settings.hideTime && <time dateTime={new Date(message.time).toISOString()}>{time.format(message.time)}</time>}
                 {!shared && message.outgoing && <span className="receipt" data-receipt={message.delivery} title={t[message.delivery]} aria-label={t[message.delivery]}>
                   {message.delivery === "read" ? (
                     <svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"
@@ -314,8 +352,9 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
                 </span>}
               </footer>
             </article>
-            {!shared && !message.file && <button type="button" className="reply-button" aria-label={t.reply} title={t.reply}
-              onClick={() => { setResponding(message); textarea.current?.focus(); }}><ArrowTopLeftIcon aria-hidden="true" /></button>}
+            </MessageMenu>
+            <button type="button" className="reply-button" aria-label={t.reply} title={t.reply}
+              onClick={reply}><ArrowTopLeftIcon aria-hidden="true" /></button>
           </div>
         </div>;
       })}
@@ -327,6 +366,7 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       })}><ArrowDownIcon /></ToolButton>
     </div>}
     <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }}>
+      {pasteFailed && <button type="button" className="inline-error" onClick={() => setPasteFailed(false)}>{t.failed} ×</button>}
       {responding && <div className="reply-preview"><span>{t.reply}</span><bdi>{responding.text || responding.file?.name}</bdi>
         <ToolButton label={t.close} onClick={() => setResponding(null)}><Cross2Icon /></ToolButton>
       </div>}
@@ -335,6 +375,30 @@ export function Chat({ conversation, conversations, peer, messages, openCount, s
       <div className="composer-row">
         <ToolButton label={t.attach} disabled={attaching || alone} onClick={attach}><img src="/art/folder.png" alt="" /></ToolButton>
         <textarea ref={textarea} aria-label={t.compose} placeholder={t.compose} dir="auto" rows={1} maxLength={12000}
+          onPaste={async event => {
+            const file = Array.from(event.clipboardData.files).find(f => f.type.startsWith("image/"));
+            if (!file || sending || alone) return;
+            event.preventDefault();
+            try {
+              const bitmap = await createImageBitmap(file);
+              if (bitmap.width * bitmap.height > 32000000) {
+                bitmap.close();
+                setPasteFailed(true);
+                return;
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = bitmap.width; canvas.height = bitmap.height;
+              canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+              bitmap.close();
+              const image = canvas.toDataURL("image/png");
+              if (!image.startsWith("data:image/png;") || image.length > 24 * 1024 * 1024) {
+                setPasteFailed(true);
+                return;
+              }
+              setPasteFailed(false);
+              setPanel({mode:"paste",image});
+            } catch { setPasteFailed(true); }
+          }}
           value={draft} readOnly={sending} onChange={event => updateDraft(event.target.value)} onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.ctrlKey && !event.altKey && !event.metaKey) {

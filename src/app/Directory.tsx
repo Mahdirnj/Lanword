@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, DropdownMenu, TextField } from "@radix-ui/themes";
+import { invoke } from "@tauri-apps/api/core";
+import { ContextMenu, Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
 import { Brand, Empty, GroupAvatar, ProfileAvatar, ToolButton, TypingIndicator } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
@@ -48,7 +49,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   function row(item: Conversation) {
     const contact = item.contact;
     const room = item.roomMembers != null;
-    return <button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
+    return <ContextMenu.Root key={contact.id}><ContextMenu.Trigger><button className="person-row" data-unread={item.unread > 0} key={contact.id} type="button" onClick={() => open(contact.id)}>
       {room ? <GroupAvatar /> :
         <ProfileAvatar person={contact} presence={item.presence} />}
       <span className="person-copy">
@@ -68,7 +69,11 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
           </span>}
         </span>
       </span>
-    </button>;
+    </button></ContextMenu.Trigger><ContextMenu.Content>
+      <ContextMenu.Item onSelect={() => void invoke("mark_unread", { peer: contact.id })}>
+        {settings.language === "fa" ? "علامت‌گذاری به‌عنوان خوانده‌نشده" : "Mark as unread"}
+      </ContextMenu.Item>
+    </ContextMenu.Content></ContextMenu.Root>;
   }
 
   return <main className="directory" data-compact={settings.compactList}>

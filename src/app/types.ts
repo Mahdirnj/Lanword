@@ -88,6 +88,11 @@ export interface Snapshot {
 }
 
 export interface Message {
+  pinned?: boolean;
+  edited?: number;
+  deliveredAt?: number;
+  seenAt?: number;
+  reactions: { emoji: string; count: number; mine: boolean }[];
   peer: string;
   id: string;
   outgoing: boolean;
