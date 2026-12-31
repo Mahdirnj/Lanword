@@ -90,13 +90,12 @@ pub fn run() {
                 }
                 return Ok(());
             }
-            let open =
-                MenuItem::with_id(app, "open", "Open Lanword / باز کردن", true, None::<&str>)?;
-            let online = MenuItem::with_id(app, "online", "Online / آنلاین", true, None::<&str>)?;
-            let away = MenuItem::with_id(app, "away", "Away / دور از سیستم", true, None::<&str>)?;
-            let busy = MenuItem::with_id(app, "busy", "Busy / مشغول", true, None::<&str>)?;
-            let offline = MenuItem::with_id(app, "offline", "Offline / آفلاین", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit / خروج", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Lanword", true, None::<&str>)?;
+            let online = MenuItem::with_id(app, "online", "Online", true, None::<&str>)?;
+            let away = MenuItem::with_id(app, "away", "Away", true, None::<&str>)?;
+            let busy = MenuItem::with_id(app, "busy", "Busy", true, None::<&str>)?;
+            let offline = MenuItem::with_id(app, "offline", "Offline", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &online, &away, &busy, &offline, &quit])?;
             let settings = state
                 .store

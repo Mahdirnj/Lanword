@@ -23,7 +23,9 @@ pub struct Update {
     current: String,
     latest: String,
     newer: bool,
-    installer: bool,
+    arch: &'static str,
+    exe: bool,
+    msi: bool,
 }
 
 fn stable(tag: &str) -> Result<Version, &'static str> {
@@ -34,25 +36,49 @@ fn stable(tag: &str) -> Result<Version, &'static str> {
     Ok(v)
 }
 
-// Only open URLs matching the release workflow, never an arbitrary WebView URL.
-fn download_url(tag: &str) -> Result<String, &'static str> {
+const ARCH: &str = if cfg!(target_arch = "x86") {
+    "x86"
+} else {
+    "x64"
+};
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Installer {
+    Exe,
+    Msi,
+}
+
+// Match only the files produced by the Windows release workflow.
+fn download_url(tag: &str, installer: Installer) -> Result<String, &'static str> {
     let v = stable(tag)?;
+    let suffix = match installer {
+        Installer::Exe => "-setup.exe",
+        Installer::Msi => "_en-US.msi",
+    };
     Ok(format!(
-        "{RELEASES}/download/{tag}/Lanword_{v}_x64-setup.exe"
+        "{RELEASES}/download/{tag}/Lanword_{v}_{ARCH}{suffix}"
     ))
 }
 
 fn compare(current: &Version, release: Release) -> Result<Update, &'static str> {
     let latest = stable(&release.tag_name)?;
-    let url = download_url(&release.tag_name)?;
+    let available = |installer| {
+        let url = download_url(&release.tag_name, installer)?;
+        Ok::<_, &'static str>(
+            release
+                .assets
+                .iter()
+                .any(|a| a.state == "uploaded" && a.browser_download_url == url),
+        )
+    };
     Ok(Update {
         current: current.to_string(),
-        latest: release.tag_name,
         newer: latest > *current,
-        installer: release
-            .assets
-            .iter()
-            .any(|a| a.state == "uploaded" && a.browser_download_url == url),
+        arch: ARCH,
+        exe: available(Installer::Exe)?,
+        msi: available(Installer::Msi)?,
+        latest: release.tag_name,
     })
 }
 
@@ -81,9 +107,9 @@ pub async fn check_update(app: tauri::AppHandle) -> Result<Update, &'static str>
 }
 
 #[tauri::command]
-pub fn open_release(tag: Option<String>) -> Result<(), String> {
+pub fn open_release(tag: Option<String>, installer: Option<Installer>) -> Result<(), String> {
     let url = match tag {
-        Some(tag) => download_url(&tag)?,
+        Some(tag) => download_url(&tag, installer.unwrap_or(Installer::Exe))?,
         None => RELEASES.to_owned(),
     };
     crate::commands::open_default(&url).map_err(|e| e.to_string())
@@ -108,17 +134,25 @@ mod tests {
                 },
             )
         };
-        let latest = check("v1.10.0", "https://github.com/Mahdirnj/Lanword/releases/download/v1.10.0/Lanword_1.10.0_x64-setup.exe").unwrap();
-        assert!(latest.newer && latest.installer);
+        let base = format!("{RELEASES}/download/v1.10.0/Lanword_1.10.0_{ARCH}");
+        let latest = check("v1.10.0", &format!("{base}-setup.exe")).unwrap();
+        assert!(latest.newer && latest.exe && !latest.msi);
+        let msi = check("v1.10.0", &format!("{base}_en-US.msi")).unwrap();
+        assert!(msi.msi && !msi.exe);
+        let other = if ARCH == "x64" { "x86" } else { "x64" };
         assert!(
-            !check("v1.10.0", "https://example.com/a.exe")
-                .unwrap()
-                .installer
+            !check(
+                "v1.10.0",
+                &format!("{RELEASES}/download/v1.10.0/Lanword_1.10.0_{other}-setup.exe")
+            )
+            .unwrap()
+            .exe
         );
+        assert!(!check("v1.10.0", "https://example.com/a.exe").unwrap().exe);
         assert!(!check("v1.9.0", "").unwrap().newer);
         assert!(!check("v1.8.0", "").unwrap().newer);
-        assert!(download_url("v2.0.0-beta.1").is_err());
-        assert!(download_url("../other").is_err());
+        assert!(download_url("v2.0.0-beta.1", Installer::Exe).is_err());
+        assert!(download_url("../other", Installer::Msi).is_err());
     }
 
     #[test]

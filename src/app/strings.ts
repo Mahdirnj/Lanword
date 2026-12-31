@@ -31,7 +31,7 @@ const en = {
   trayClick: "Open with a single click", notify: "Show Windows notifications", trayToggle: "Hide open window by clicking the tray icon",
   reset: "Reset preferences", cancelSettings: "Cancel", updates: "Check for updates", updateHint: "Check GitHub for the latest stable release. Internet access required.",
   installedVersion: "Installed version", newer: "New version", upToDate: "No newer version available.",
-  downloadUpdate: "Download for Windows x64", viewRelease: "View releases on GitHub",
+  downloadUpdate: "Download for Windows", viewRelease: "View releases on GitHub",
   browserFailed: "Could not open your browser. Check your default browser settings.",
   updateStatus: {
     checking: "Checking GitHub…", noRelease: "No public stable release found on GitHub.",
@@ -124,7 +124,7 @@ const fa: typeof en = {
   trayClick: "باز کردن با یک کلیک", notify: "نمایش اعلان‌های ویندوز", trayToggle: "پنهان کردن پنجره با کلیک روی آیکن کنار ساعت",
   reset: "بازنشانی تنظیمات", cancelSettings: "انصراف", updates: "بررسی به‌روزرسانی", updateHint: "بررسی آخرین نسخهٔ پایدار در گیت‌هاب به اینترنت نیاز دارد.",
   installedVersion: "نسخهٔ نصب‌شده", newer: "نسخهٔ جدید", upToDate: "نسخهٔ جدیدتری موجود نیست.",
-  downloadUpdate: "دانلود برای ویندوز ۶۴ بیتی", viewRelease: "مشاهدهٔ نسخه‌ها در گیت‌هاب",
+  downloadUpdate: "دانلود برای ویندوز", viewRelease: "مشاهدهٔ نسخه‌ها در گیت‌هاب",
   browserFailed: "مرورگر باز نشد. تنظیمات مرورگر پیش‌فرض را بررسی کنید.",
   updateStatus: {
     checking: "در حال بررسی گیت‌هاب…", noRelease: "نسخهٔ پایدار عمومی در گیت‌هاب پیدا نشد.",

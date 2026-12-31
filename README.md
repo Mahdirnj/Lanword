@@ -7,7 +7,7 @@
   <span dir="rtl">گفت‌وگو و انتقال فایل در شبکهٔ محلی، حتی وقتی اینترنت قطع است.</span>
 </p>
 <p align="center">
-  <a href="https://github.com/Mahdirnj/Lanword/releases/latest"><strong>Download for Windows x64</strong></a>
+  <a href="https://github.com/Mahdirnj/Lanword/releases/latest"><strong>Download for Windows · x64 / x86</strong></a>
   · <a href="#english">English</a> · <a href="#persian">فارسی</a>
 </p>
 
@@ -57,7 +57,7 @@ Open **Settings → Appearance** to preview a theme, pick an accent color and ch
 
 ### Get started
 
-1. Download the `Lanword_<version>_x64-setup.exe` installer from [Releases](https://github.com/Mahdirnj/Lanword/releases). Run it on each Windows PC. The installer includes the offline WebView2 installer.
+1. Open [Releases](https://github.com/Mahdirnj/Lanword/releases) and choose **x64** for 64-bit Windows or **x86** for 32-bit Windows. Use the **EXE** for a standard installation or **MSI** for Windows Installer deployment. Both include the offline WebView2 installer. For upgrades, keep the same architecture and installer format.
 2. Connect the PCs to the same private IPv4 subnet. Open Lanword and save a display name on each one.
 3. Select a coworker to chat. If the list stays empty, check **Settings → Network** and make sure Windows Firewall allows Lanword on your private network. The default ports are UDP `47382` for discovery and TCP `47383` for direct connections.
 
@@ -96,7 +96,7 @@ Lanword پیام‌رسان ویندوز برای همکارانی است که �
 
 ### شروع کار
 
-۱. از [صفحهٔ انتشارها](https://github.com/Mahdirnj/Lanword/releases) فایل نصب ویندوز با پسوند `-setup.exe` را بگیرید و روی هر سیستم اجرا کنید. بستهٔ نصب آفلاین WebView2 هم همراه آن است.
+۱. از [صفحهٔ انتشارها](https://github.com/Mahdirnj/Lanword/releases) برای ویندوز ۶۴ بیتی **x64** و برای ویندوز ۳۲ بیتی **x86** را انتخاب کنید. فایل **EXE** برای نصب معمولی و **MSI** برای نصب با Windows Installer است. هر دو بسته، نصب‌کنندهٔ آفلاین WebView2 را دارند. برای ارتقا همان معماری و قالب نصب قبلی را انتخاب کنید.
 
 ۲. سیستم‌ها را به یک زیرشبکهٔ خصوصی IPv4 وصل کنید. روی هر سیستم برنامه را باز کنید و نام نمایشی را ذخیره کنید.
 
@@ -149,13 +149,14 @@ npm.cmd run tauri dev
 | Check TypeScript and build the UI | `npm.cmd run build` |
 | Run Rust tests | `cargo test --manifest-path src-tauri/Cargo.toml` |
 | Run two test profiles on one PC | `npm.cmd run tauri build -- --debug --no-bundle`, then run `Lanword Local Test.cmd` |
-| Build the Windows installer | `npm.cmd run tauri build -- --bundles nsis` |
+| Build x64 EXE and MSI on x64 Windows | `npm.cmd run tauri build` |
+| Build x86 EXE and MSI | `rustup target add i686-pc-windows-msvc`, then `npm.cmd run tauri build -- --target i686-pc-windows-msvc` |
 
-For a release, bump the same numeric version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. Update both lockfiles. When the version increases on `main`, [Windows release](.github/workflows/release.yml) builds the NSIS installer and attaches it to a GitHub Release tagged `v<version>`.
+For a release, bump the same numeric version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. Update both lockfiles. When the version increases on `main`, [Windows release](.github/workflows/release.yml) builds all four Windows installers and attaches them to a GitHub Release tagged `v<version>`.
 
 <div dir="rtl">
 
-برای انتشار نسخهٔ جدید، شمارهٔ نسخه را در هر سه فایل بالا یکسان افزایش دهید و هر دو فایل قفل را به‌روز کنید. با ورود این تغییر به شاخهٔ اصلی، فایل نصب ویندوز به‌صورت خودکار ساخته و در بخش انتشارهای گیت‌هاب قرار می‌گیرد.
+برای انتشار نسخهٔ جدید، شمارهٔ نسخه را در هر سه فایل بالا یکسان افزایش دهید و هر دو فایل قفل را به‌روز کنید. با ورود این تغییر به شاخهٔ اصلی، هر چهار فایل نصب ویندوز به‌صورت خودکار ساخته و در بخش انتشارهای گیت‌هاب قرار می‌گیرند.
 
 </div>
 </details>

@@ -10,7 +10,7 @@ import { NetworkHealth, StorageUsage } from "./Diagnostics";
 import { SoundSettings } from "./SoundSettings";
 
 const sections = ["general", "account", "messages", "history", "alerts", "network", "files", "appearance", "hotkeys"] as const;
-type Update = { current: string; latest: string; newer: boolean; installer: boolean };
+type Update = { current: string; latest: string; newer: boolean; arch: string; exe: boolean; msi: boolean };
 type UpdateStatus = "checking" | "noRelease" | "limited" | "invalidRelease" | "offline";
 const optionList = "mb-5";
 const settingsLine = "flex items-center justify-between gap-3 min-h-11 [border-bottom:1px_solid_var(--line)] last:[border-bottom:none] text-[14px] leading-[1.45] px-0 py-[7px] [@media(max-width:355px)]:gap-1.5 [&_.rt-SwitchRoot]:flex-none [&_.rt-SelectTrigger]:text-[13px] [@media(max-width:355px)]:[&_.rt-SelectTrigger]:text-[12px]!";
@@ -32,7 +32,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
   const patch = (fields: Partial<Settings>) => onChange({ ...value, ...fields });
   const { network } = value;
   const fontSize = chatFontSize(value.messageSize);
-  const calendarLabel = fa ? "تقویم" : "Calendar";
+  const calendarLabel = fa ? "ØªÙ‚ÙˆÛŒÙ…" : "Calendar";
   const validNetwork = [network.udp, network.tcp].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)
     && Number.isInteger(network.timeoutMs) && network.timeoutMs >= 250 && network.timeoutMs <= 10000;
   const directory = value.downloadDirectory ?? snapshot.defaultDownloadDirectory;
@@ -86,16 +86,16 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
     }
   }
 
-  async function openRelease(tag: string | null) {
+  async function openRelease(tag: string | null, installer: "exe" | "msi" | null = null) {
     setOpenFailed(false);
-    try { await invoke("open_release", { tag }); }
+    try { await invoke("open_release", { tag, installer }); }
     catch { setOpenFailed(true); }
   }
 
   return <main className="preferences [@media(max-width:650px)]:grid-cols-[56px_minmax(0,1fr)] grid grid-cols-[196px_minmax(0,1fr)] h-full">
     <nav className="[@media(max-width:650px)]:px-1.5 [@media(max-width:650px)]:py-2.5 overflow-auto px-3 py-0 bg-canvas
       [border-inline-end:1px_solid_var(--line)]" aria-label={t.settings}>
-      <h1 className="[@media(max-width:650px)]:hidden flex items-center m-0 h-16.5 flex-none text-[18px] font-[650] px-[13px]">{t.settings}</h1>
+      <h1 className="[@media(max-width:650px)]:hidden flex items-center m-0 h-16.5 flex-none text-[18px] font-[650] px-3.25">{t.settings}</h1>
       {sections.map(section => (
         <button className="flex items-center w-full gap-3 px-3 min-h-10 mb-1 rounded-lg text-[14px] font-medium text-muted
           [@media(max-width:650px)]:justify-center hover:bg-surface hover:text-ink aria-[current=page]:text-accent-text
@@ -113,12 +113,12 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
         } finally { setBusy(false); }
       }}>
         <h2 className="flex items-center m-0 h-16.5 flex-none text-[21px] font-[650]">{t[tab]}</h2>
-        <div className="settings-body has-[.profile-editor]:pb-1 flex-1 min-h-0 overflow-auto mx-[-5px] [padding:0_5px_12px]
+        <div className="settings-body has-[.profile-editor]:pb-1 flex-1 min-h-0 overflow-auto -mx-1.25 p-[0_5px_12px]
           motion-safe:animate-[enter_160ms_var(--ease)]" key={tab}>
           {tab === "account" && <>
             <ProfileFields value={value} username={snapshot.username} t={t} patch={patch} />
             <div className="[&_label]:grid [&_label]:gap-1.5 [&_label:last-child]:col-span-full [&_.rt-TextAreaRoot]:min-h-12
-              [&_.rt-TextAreaRoot]:h-12 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-[9px] [margin-block:11px_4px]">
+              [&_.rt-TextAreaRoot]:h-12 grid grid-cols-2 gap-2.25 my-[11px_4px]">
               {(["firstName", "lastName"] as const).map(field => <label key={field} className="text-[13px] font-semibold">{t[field]}
                 <TextField.Root dir="auto" maxLength={40} value={value.personal[field]}
                   onChange={event => patch({ personal: { ...value.personal, [field]: event.target.value } })} />
@@ -139,10 +139,14 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                   {t.installedVersion} <bdi dir="ltr">{update.current}</bdi>
                   {update.newer ? <div className="mt-2 flex items-center gap-2 flex-wrap">
                     <strong className="text-ink">{t.newer} <bdi dir="ltr">{update.latest}</bdi></strong>
-                    <button type="button" className="text-accent-text font-medium underline underline-offset-4"
-                      onClick={() => openRelease(update.installer ? update.latest : null)}>
-                      {update.installer ? t.downloadUpdate : t.viewRelease}
-                    </button>
+                    {update.exe || update.msi ? <>
+                      <span>{t.downloadUpdate} <bdi>{update.arch}</bdi></span>
+                      {(["exe", "msi"] as const).map(format => update[format] &&
+                        <button key={format} type="button" className="text-accent-text font-medium underline underline-offset-4"
+                          onClick={() => openRelease(update.latest, format)}>{format.toUpperCase()}</button>)}
+                    </> : <button type="button" className="text-accent-text underline" onClick={() => openRelease(null)}>
+                      {t.viewRelease}
+                    </button>}
                   </div> : <span className="ms-2">{t.upToDate}</span>}
                 </>}
               </div>
@@ -168,45 +172,45 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
           {tab === "appearance" && <>
             <div className="py-3.5 [border-bottom:1px_solid_var(--line)]">
               <strong className="block text-[13px] font-semibold">{t.theme}</strong>
-              <div className="grid grid-cols-[repeat(3,1fr)] gap-2 mt-[9px]" role="group" aria-label={t.theme}>
+              <div className="grid grid-cols-[repeat(3,1fr)] gap-2 mt-2.25" role="group" aria-label={t.theme}>
                 {(["light", "dark", "system"] as const).map(theme => {
                   const Icon = theme === "light" ? SunIcon : theme === "dark" ? MoonIcon : DesktopIcon;
-                  return <button key={theme} type="button" className="p-[5px] rounded-lg [border:1px_solid_var(--control)] hover:border-ring aria-pressed:border-accent-text
+                  return <button key={theme} type="button" className="p-1.25 rounded-lg [border:1px_solid_var(--control)] hover:border-ring aria-pressed:border-accent-text
                     aria-pressed:[box-shadow:0_0_0_1px_var(--accent-text)]" aria-pressed={value.theme === theme}
                     onClick={() => patch({ theme })}>
-                    <span className="grid gap-[5px] px-[7px] py-[9px] bg-(--preview-light) data-[theme=dark]:bg-(--preview-dark)
+                    <span className="grid gap-1.25 px-1.75 py-2.25 bg-(--preview-light) data-[theme=dark]:bg-(--preview-dark)
                       data-[theme=dark]:[&_i:first-child]:bg-(--preview-bubble)
-                      data-[theme=system]:[background:linear-gradient(90deg,var(--preview-light)_50%,var(--preview-dark)_50%)] rounded-[7px]" data-theme={theme} aria-hidden="true"><i className="w-[60%] h-[9px] rounded-[7px] bg-white shadow-(--shadow-message)" /><i className="w-[60%] h-[9px] rounded-[7px] [justify-self:end] bg-mine shadow-(--shadow-message)" /></span>
-                    <span className="flex items-center justify-center gap-[5px] text-[12px] mt-1.5"><Icon />{t[theme]}</span>
+                      data-[theme=system]:[background:linear-gradient(90deg,var(--preview-light)_50%,var(--preview-dark)_50%)] rounded-[7px]" data-theme={theme} aria-hidden="true"><i className="w-[60%] h-2.25 rounded-[7px] bg-white shadow-(--shadow-message)" /><i className="w-[60%] h-2.25 rounded-[7px] [justify-self:end] bg-mine shadow-(--shadow-message)" /></span>
+                    <span className="flex items-center justify-center gap-1.25 text-[12px] mt-1.5"><Icon />{t[theme]}</span>
                   </button>;
                 })}
               </div>
             </div>
             <div className={settingsLine}>{t.accent}
-              <div className="flex gap-2.5 p-[5px]" role="group" aria-label={t.accent}>
+              <div className="flex gap-2.5 p-1.25" role="group" aria-label={t.accent}>
                 {(["indigo", "teal", "violet", "blue"] as const).map(color =>
                   <button className="size-6.5 rounded-[50%] grid place-items-center text-white data-[color=indigo]:[background:var(--indigo-9)]
                     data-[color=teal]:[background:var(--teal-10)] data-[color=violet]:[background:var(--violet-9)]
                     data-[color=blue]:[background:var(--blue-10)] aria-pressed:[outline:2px_solid_var(--accent-text)]
-                    aria-pressed:[outline-offset:2px]" type="button" key={color} data-color={color} aria-label={t.colors[color]} title={t.colors[color]}
+                    aria-pressed:outline-offset-2" type="button" key={color} data-color={color} aria-label={t.colors[color]} title={t.colors[color]}
                     aria-pressed={value.accent === color} onClick={() => patch({ accent: color })}>
                     {value.accent === color && <CheckIcon />}
                   </button>)}
               </div>
             </div>
-            {toggle(value.language === "fa" ? "همیشه روی پنجره‌های دیگر" : "Always on top","alwaysOnTop")}
+            {toggle(value.language === "fa" ? "Ù‡Ù…ÛŒØ´Ù‡ Ø±ÙˆÛŒ Ù¾Ù†Ø¬Ø±Ù‡â€ŒÙ‡Ø§ÛŒ Ø¯ÛŒÚ¯Ø±" : "Always on top","alwaysOnTop")}
             <div className={settingsLine}>{calendarLabel}
               <Select.Root value={value.calendar || "default"} onValueChange={v => patch({ calendar: v === "default" ? "" : v })}>
                 <Select.Trigger aria-label={calendarLabel} />
                 <Select.Content>
-                  <Select.Item value="default">{fa ? "بر اساس زبان" : "By language"}</Select.Item>
-                  <Select.Item value="persian">{fa ? "شمسی" : "Persian"}</Select.Item>
-                  <Select.Item value="gregory">{fa ? "میلادی" : "Gregorian"}</Select.Item>
+                  <Select.Item value="default">{fa ? "Ø¨Ø± Ø§Ø³Ø§Ø³ Ø²Ø¨Ø§Ù†" : "By language"}</Select.Item>
+                  <Select.Item value="persian">{fa ? "Ø´Ù…Ø³ÛŒ" : "Persian"}</Select.Item>
+                  <Select.Item value="gregory">{fa ? "Ù…ÛŒÙ„Ø§Ø¯ÛŒ" : "Gregorian"}</Select.Item>
                 </Select.Content>
               </Select.Root>
             </div>
             <fieldset className="m-0 p-0 py-3 min-w-0 [border:0] [border-bottom:1px_solid_var(--line)]">
-              <legend className="pt-3 px-0 font-semibold text-[13px]">{fa ? "پس‌زمینهٔ گفت‌وگو" : "Chat background"}</legend>
+              <legend className="pt-3 px-0 font-semibold text-[13px]">{fa ? "Ù¾Ø³â€ŒØ²Ù…ÛŒÙ†Ù‡Ù” Ú¯ÙØªâ€ŒÙˆÚ¯Ùˆ" : "Chat background"}</legend>
               <div className="grid grid-cols-4 gap-2">
                 {["", "dots", "grid", "tint"].map((wallpaper, index) =>
                   <button type="button" key={wallpaper} aria-pressed={(value.wallpaper || "") === wallpaper}
@@ -214,7 +218,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                     className="text-[12px] text-muted aria-pressed:text-accent-text aria-pressed:font-bold">
                     <span data-wallpaper={wallpaper} className="block h-12 mb-1 bg-canvas rounded-md [border:1px_solid_var(--control)] hover:border-ring
                       [[aria-pressed=true]>&]:border-ring [[aria-pressed=true]>&]:[box-shadow:0_0_0_1px_var(--ring)]" />
-                    {(fa ? ["ساده", "نقطه‌ای", "شبکه‌ای", "رنگی"] : ["Plain", "Dots", "Grid", "Tint"])[index]}
+                    {(fa ? ["Ø³Ø§Ø¯Ù‡", "Ù†Ù‚Ø·Ù‡â€ŒØ§ÛŒ", "Ø´Ø¨Ú©Ù‡â€ŒØ§ÛŒ", "Ø±Ù†Ú¯ÛŒ"] : ["Plain", "Dots", "Grid", "Tint"])[index]}
                   </button>
                 )}
               </div>
@@ -274,7 +278,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
               {toggle(t.quietBusy, "notifyWhenBusy", true, value.disableNotifications && value.disableMessageBanners)}
             </Tabs.Content>
             <Tabs.Content value="sounds">
-              <div className="[border:1px_solid_transparent] rounded-lg px-[15px] bg-canvas mb-4.5">
+              <div className="[border:1px_solid_transparent] rounded-lg px-3.75 bg-canvas mb-4.5">
                 <label className={`${settingsLine} cursor-pointer data-[disabled=true]:text-muted data-[disabled=true]:cursor-default`}><strong>{t.sounds}</strong>
                   <Switch checked={value.sounds.enabled}
                     onCheckedChange={enabled => patch({ sounds: { ...value.sounds, enabled } })} />
@@ -298,10 +302,10 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                 </label>;
               })}
             </div>
-            <p className="text-muted text-[13px] leading-[1.65] [margin-block:10px_14px]">{snapshot.localTest ? t.testPorts : t.portHint}</p>
+            <p className="text-muted text-[13px] leading-[1.65] my-[10px_14px]">{snapshot.localTest ? t.testPorts : t.portHint}</p>
             {validNetwork && (network.timeoutMs !== snapshot.activeNetwork.timeoutMs || (!snapshot.localTest &&
               (network.udp !== snapshot.activeNetwork.udp || network.tcp !== snapshot.activeNetwork.tcp))) &&
-              <p role="status" className="text-muted text-[13px] leading-[1.65] [margin-block:10px_14px]">{t.restartNetwork}</p>}
+              <p role="status" className="text-muted text-[13px] leading-[1.65] my-[10px_14px]">{t.restartNetwork}</p>}
           </>}
           {tab === "hotkeys" && <>
             <h3 className={sectionTitle}>{t.listKeys}</h3>
@@ -311,7 +315,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
             <h3 className={sectionTitle}>{t.composerKeys}</h3>
             <div className={optionList}>
               {shortcut(t.sendKey, "ctrlEnter", "Enter", "Ctrl + Enter")}
-              <div className={settingsLine}>{t.newline}<kbd className="px-[7px] py-[3px] bg-subtle [border:1px_solid_var(--line)] rounded-[6px]" dir="ltr">{value.ctrlEnter ? "Enter" : "Shift + Enter"}</kbd></div>
+              <div className={settingsLine}>{t.newline}<kbd className="px-1.75 py-0.75 bg-subtle [border:1px_solid_var(--line)] rounded-md" dir="ltr">{value.ctrlEnter ? "Enter" : "Shift + Enter"}</kbd></div>
               {shortcut(t.emoji, "emojiWithPeriod", "Ctrl + Shift + E", "Ctrl + .")}
               {shortcut(t.directFile, "attachWithO", "Ctrl + Shift + A", "Ctrl + O")}
             </div>
@@ -319,13 +323,13 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
           {tab === "files" && <>
             <div className={optionList}>
               {toggle(t.autoReceive, "autoReceive")}
-              <p className="text-muted text-[13px] leading-[1.65] [margin-block:10px_14px]">{t.autoHint}</p>
+              <p className="text-muted text-[13px] leading-[1.65] my-[10px_14px]">{t.autoHint}</p>
             </div>
             <section className="py-3 [border-bottom:1px_solid_var(--line)]" aria-label={t.downloadFolder}>
               <strong>{t.downloadFolder}</strong>
-              <p className="[margin:4px_0_8px] text-muted text-[13px]">{t.downloadFolderNote}</p>
-              <code className="block p-2 text-[12px] text-left bg-subtle rounded-[8px] wrap-anywhere select-all" dir="ltr">{displayDirectory}</code>
-              <div className="flex flex-wrap items-center gap-2.5 [margin-block-start:10px]">
+              <p className="m-[4px_0_8px] text-muted text-[13px]">{t.downloadFolderNote}</p>
+              <code className="block p-2 text-[12px] text-left bg-subtle rounded-lg wrap-anywhere select-all" dir="ltr">{displayDirectory}</code>
+              <div className="flex flex-wrap items-center gap-2.5 mbs-2.5">
                 <Button type="button" variant="soft" disabled={busy} onClick={() => void chooseFolder()}>{t.chooseFolder}</Button>
                 <Button type="button" variant="soft" color="gray" disabled={busy} onClick={async () => {
                   setFolderError("");
@@ -335,14 +339,14 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                 {value.downloadDirectory && <Button type="button" variant="ghost" color="gray" disabled={busy}
                   onClick={() => { patch({ downloadDirectory: null }); setFolderError(""); }}>{t.restoreDefault}</Button>}
               </div>
-              {folderError && <p className="inline-error" role="alert">{t.failed} · <bdi>{folderError}</bdi></p>}
+              {folderError && <p className="inline-error" role="alert">{t.failed} Â· <bdi>{folderError}</bdi></p>}
             </section>
           </>}
           {tab === "history" && <>
             <StorageUsage language={value.language} key={removed} />
             <h3 className={sectionTitle}>{t.storage}</h3>
-            <code className="block p-2 text-[12px] text-left bg-subtle rounded-[8px] wrap-anywhere select-all" dir="ltr">{snapshot.historyDirectory}</code>
-            <div className="[margin-block:14px_24px]">
+            <code className="block p-2 text-[12px] text-left bg-subtle rounded-lg wrap-anywhere select-all" dir="ltr">{snapshot.historyDirectory}</code>
+            <div className="my-[14px_24px]">
             <p className="text-muted text-[13px] leading-[1.6] my-2.5">{t.backupNote}</p>
             <Button type="button" variant="soft" disabled={busy} onClick={async () => {
               setBusy(true);
@@ -376,11 +380,11 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
                 </div>;
               })}
             </div>
-            {removed !== null && <p role="status">{removed < 0 ? t.failed : t.removed + " · " + removed.toLocaleString(value.language)}</p>}
+            {removed !== null && <p role="status">{removed < 0 ? t.failed : t.removed + " Â· " + removed.toLocaleString(value.language)}</p>}
           </>}
         </div>
         {!validNetwork && <p className="inline-error" role="alert">{t.invalidPorts}</p>}
-        {error && <p className="inline-error" role="alert">{t.failed} · <bdi>{error}</bdi></p>}
+        {error && <p className="inline-error" role="alert">{t.failed} Â· <bdi>{error}</bdi></p>}
         <footer className="items-center px-0 py-3.5 [&>button:first-child]:me-auto [&>button:first-child]:text-muted
           [&>button:first-child]:text-[13px] flex justify-end gap-2 [border-top:1px_solid_var(--line)]">
           <Button type="button" variant="ghost" color="gray" title={t.reset} aria-label={t.reset}

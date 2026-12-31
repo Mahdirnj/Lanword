@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Lanword",
   "mainBinaryName": "Lanword",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "com.mahdi-pc.lanword",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,7 +30,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": ["nsis", "msi"],
     "windows": {
       "webviewInstallMode": { "type": "offlineInstaller" }
     },
