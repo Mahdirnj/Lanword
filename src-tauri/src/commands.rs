@@ -613,44 +613,6 @@ pub async fn open_settings(app: AppHandle, state: AppState<'_>) -> Reply<()> {
 }
 
 #[tauri::command]
-pub async fn check_update(app: AppHandle) -> Reply<Option<(String, bool)>> {
-    worker(move || {
-        let Some(file) = app
-            .dialog()
-            .file()
-            .add_filter("Lanword setup", &["exe"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
-        };
-        let path = file.into_path()?;
-        if !local_path(&path) || !local_path(&path.canonicalize()?) {
-            return Err("local installer required".into());
-        }
-        // Tauri NSIS bundles use Lanword_<version>_<architecture>-setup.exe.
-        let version = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_prefix("Lanword_"))
-            .and_then(|s| s.strip_suffix("-setup.exe"))
-            .and_then(|s| s.split_once('_'))
-            .map(|(v, _)| v)
-            .ok_or("invalid installer name")?;
-        let parts = version
-            .split('.')
-            .map(str::parse::<u64>)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let candidate: [u64; 3] = parts.try_into().map_err(|_| "invalid version")?;
-        let current = &app.package_info().version;
-        Ok(Some((
-            version.to_owned(),
-            candidate > [current.major, current.minor, current.patch],
-        )))
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn open_chat(app: AppHandle, state: AppState<'_>, peer: String) -> Reply<()> {
     reply((|| {
         known_conversation(&state, &peer)?;
@@ -1179,21 +1141,20 @@ pub async fn open_attachment(
         if !local_path(&path) {
             return Err("local attachment not found".into());
         }
-        open_local_file(&path)
+        open_default(&path.to_string_lossy())
     })
     .await
 }
 
 #[cfg(windows)]
-fn open_local_file(path: &Path) -> Result<()> {
+pub(crate) fn open_default(path: &str) -> Result<()> {
     use std::{
         os::windows::ffi::OsStrExt,
         ptr::{null, null_mut},
     };
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
-    let path = path.to_string_lossy();
-    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
     let path: Vec<u16> = std::ffi::OsStr::new(path)
         .encode_wide()
         .chain([0])
@@ -1216,7 +1177,7 @@ fn open_local_file(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn open_local_file(_path: &Path) -> Result<()> {
+pub(crate) fn open_default(_path: &str) -> Result<()> {
     Err("Opening files is available on Windows.".into())
 }
 

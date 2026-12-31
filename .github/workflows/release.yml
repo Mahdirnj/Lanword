@@ -1,0 +1,74 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src-tauri/tauri.conf.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for a new version
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $config = 'src-tauri/tauri.conf.json'
+          $version = (Get-Content $config -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a numeric major.minor.patch version"
+          }
+          if ($env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
+            $old = git show "$($env:BEFORE):$config" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read previous version" }
+            if ([version]$version -le [version]$old.version) {
+              Write-Host "Version did not increase"
+              exit 0
+            }
+          }
+          if (git tag --list "v$version") {
+            Write-Host "Tag v$version already exists"
+            exit 0
+          }
+          $npmVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $crate = cargo metadata --manifest-path src-tauri/Cargo.toml --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($npmVersion -ne $version -or $crate.packages[0].version -ne $version) {
+            throw "Align package.json, Cargo.toml and tauri.conf.json before releasing"
+          }
+          "number=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.number
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build Windows x64 installer
+        if: steps.version.outputs.number
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run tauri build -- --bundles nsis
+
+      - name: Publish installer and release notes
+        if: steps.version.outputs.number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          $installer = "src-tauri/target/release/bundle/nsis/Lanword_$($env:VERSION)_x64-setup.exe"
+          if (!(Test-Path -LiteralPath $installer)) { throw "Missing $installer" }
+          gh release create "v$env:VERSION" $installer --target $env:GITHUB_SHA --title "Lanword $env:VERSION" --generate-notes

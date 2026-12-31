@@ -10,6 +10,8 @@ import { NetworkHealth, StorageUsage } from "./Diagnostics";
 import { SoundSettings } from "./SoundSettings";
 
 const sections = ["general", "account", "messages", "history", "alerts", "network", "files", "appearance", "hotkeys"] as const;
+type Update = { current: string; latest: string; newer: boolean; installer: boolean };
+type UpdateStatus = "checking" | "noRelease" | "limited" | "invalidRelease" | "offline";
 const optionList = "mb-5";
 const settingsLine = "flex items-center justify-between gap-3 min-h-11 [border-bottom:1px_solid_var(--line)] last:[border-bottom:none] text-[14px] leading-[1.45] px-0 py-[7px] [@media(max-width:355px)]:gap-1.5 [&_.rt-SwitchRoot]:flex-none [&_.rt-SelectTrigger]:text-[13px] [@media(max-width:355px)]:[&_.rt-SelectTrigger]:text-[12px]!";
 const sectionTitle = "m-0 mb-1 text-[14px] font-bold text-accent-text";
@@ -22,7 +24,8 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
   const fa = value.language === "fa";
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<typeof sections[number]>("general");
-  const [update, setUpdate] = useState<[string, boolean] | "error" | null>(null);
+  const [update, setUpdate] = useState<Update | UpdateStatus>();
+  const [openFailed, setOpenFailed] = useState(false);
   const [backedUp, setBackedUp] = useState(false);
   const [removed, setRemoved] = useState<number | null>(null);
   const [folderError, setFolderError] = useState("");
@@ -74,10 +77,19 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
   }
 
   async function checkUpdate() {
-    setBusy(true);
-    try { setUpdate(await invoke<[string, boolean] | null>("check_update")); }
-    catch { setUpdate("error"); }
-    finally { setBusy(false); }
+    setOpenFailed(false);
+    setUpdate("checking");
+    try {
+      setUpdate(await invoke<Update>("check_update"));
+    } catch (reason) {
+      setUpdate(reason === "noRelease" || reason === "limited" || reason === "invalidRelease" ? reason : "offline");
+    }
+  }
+
+  async function openRelease(tag: string | null) {
+    setOpenFailed(false);
+    try { await invoke("open_release", { tag }); }
+    catch { setOpenFailed(true); }
   }
 
   return <main className="preferences [@media(max-width:650px)]:grid-cols-[56px_minmax(0,1fr)] grid grid-cols-[196px_minmax(0,1fr)] h-full">
@@ -119,6 +131,23 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
             <small className="text-muted text-[13px]">{t.sharedProfile}</small>
           </>}
           {tab === "general" && <>
+            <section className="pb-4 text-[13px]">
+              <Button type="button" variant="soft" loading={update === "checking"} disabled={busy || update === "checking"}
+                onClick={checkUpdate}>{t.updates}</Button>
+              <div role="status" className="mt-2 text-muted">
+                {!update ? t.updateHint : typeof update === "string" ? t.updateStatus[update] : <>
+                  {t.installedVersion} <bdi dir="ltr">{update.current}</bdi>
+                  {update.newer ? <div className="mt-2 flex items-center gap-2 flex-wrap">
+                    <strong className="text-ink">{t.newer} <bdi dir="ltr">{update.latest}</bdi></strong>
+                    <button type="button" className="text-accent-text font-medium underline underline-offset-4"
+                      onClick={() => openRelease(update.installer ? update.latest : null)}>
+                      {update.installer ? t.downloadUpdate : t.viewRelease}
+                    </button>
+                  </div> : <span className="ms-2">{t.upToDate}</span>}
+                </>}
+              </div>
+              {openFailed && <p className="text-danger" role="alert">{t.browserFailed}</p>}
+            </section>
             <h3 className={sectionTitle}>{t.launch}</h3>
             <div className={optionList}>
               {toggle(t.startup, "autostart", false, snapshot.localTest)}
@@ -135,9 +164,6 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
             <div className={settingsLine}><span>{t.language}</span>
               <LanguageSelect language={value.language} onChange={language => patch({ language })} label={t.language} />
             </div>
-            <button type="button" className="text-[13px] font-medium text-accent-text py-[7px] hover:underline" title={t.updateHint} disabled={busy}
-              onClick={() => void checkUpdate()}>{t.updates}</button>
-            {update && <p role="status">{update === "error" ? t.invalidSetup : (update[1] ? t.newer : t.older) + " " + update[0]}</p>}
           </>}
           {tab === "appearance" && <>
             <div className="py-3.5 [border-bottom:1px_solid_var(--line)]">

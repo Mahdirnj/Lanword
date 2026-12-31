@@ -9,6 +9,7 @@ mod model;
 mod network;
 mod rooms;
 mod storage;
+mod updates;
 mod usage;
 mod transport;
 
@@ -228,7 +229,8 @@ pub fn run() {
             desktop::badge,
             commands::snapshot,
             commands::open_settings,
-            commands::check_update,
+            updates::check_update,
+            updates::open_release,
             commands::timeline,
             commands::set_settings,
             commands::choose_download_directory,
