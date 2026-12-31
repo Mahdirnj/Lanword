@@ -26,20 +26,19 @@ async function resizePhoto(file: File) {
   } finally { image.close(); }
 }
 
-export function ProfileFields({ value, patch, username, t, welcome }: {
-  value: Settings; patch: (values: Partial<Settings>) => void; username: string; t: Strings; welcome?: boolean;
+export function ProfileFields({ value, patch, username, t }: {
+  value: Settings; patch: (values: Partial<Settings>) => void; username: string; t: Strings;
 }) {
   const [photoError, setPhotoError] = useState(false);
   const [uploading, setUploading] = useState(false);
-  return <div className="profile-editor in-[.settings-body]:grid in-[.settings-body]:grid-cols-[auto_minmax(0,1fr)]
-    in-[.settings-body]:items-center in-[.settings-body]:gap-[12px_21px] [&_.inline-error]:col-span-full
+  return <div className="profile-editor grid grid-cols-[auto_minmax(0,1fr)]
+    items-center gap-4 [&_.inline-error]:col-span-full
     [&_.inline-error]:order-2">
-    <div className="in-[.settings-body]:m-0 [.settings-body_&_.avatar-wrap]:[--diameter:78px]
-      [&_.avatar-wrap]:[--diameter:90px] relative self-center w-fit mx-auto my-0 flex">
+    <div className="m-0 [&_.avatar-wrap]:[--diameter:clamp(56px,18vw,78px)] relative self-center w-fit flex">
       <ProfileAvatar person={{ ...value, name: value.name || username }} />
       <label className="[&_svg]:size-4 focus-within:[outline:2px_solid_var(--ring)] focus-within:outline-offset-2 size-8.25
         absolute -inset-e-0.75 -bottom-px rounded-[50%] overflow-hidden grid place-items-center text-ink bg-subtle
-        [border:3px_solid_var(--surface)] [box-shadow:0_2px_4px_#10154817] cursor-pointer hover:text-accent-text
+        [border:3px_solid_var(--surface)] shadow-(--shadow-control) cursor-pointer hover:text-accent-text
         hover:bg-soft" title={t.choosePhoto}>
         <CameraIcon />
         <input className="size-full absolute opacity-0 inset-0 cursor-pointer" type="file" aria-label={t.choosePhoto} disabled={uploading} accept="image/jpeg,image/png,image/gif,image/webp" onChange={async event => {
@@ -54,7 +53,6 @@ export function ProfileFields({ value, patch, username, t, welcome }: {
       </label>
     </div>
     {photoError && <p className="inline-error" role="alert">{t.avatarError}</p>}
-    {welcome && <div className="text-center m-[18px_0_23px]"><h1 className="text-[25px] leading-[1.3] tracking-[-.7px] rtl:tracking-[normal] m-[0_0_7px]">{t.welcome}</h1><p className="mx-auto my-0 max-w-[32ch] text-muted text-[14px] leading-normal text-balance">{t.welcomeBody}</p></div>}
     <div className="min-w-0">
       <label className="block text-[13px] font-semibold">{t.displayName}
         <TextField.Root className="name-field" size="3" placeholder={t.nameHint} required maxLength={60}
@@ -87,19 +85,21 @@ export function Onboarding({ snapshot, language, onLanguage, onSave }: {
   const [value, setValue] = useState(snapshot.settings);
   const [busy, setBusy] = useState(false);
   const t = strings[language];
-  return <main className="[&_.appbar]:px-5.75 [&_.avatar-gallery]:mt-4 [&_.avatar-gallery]:px-2.5 [&_.avatars]:gap-2.25 flex-1 flex flex-col overflow-auto">
+  return <main className="[&_.appbar]:px-5.75 [&_.avatar-gallery]:px-2.5 [&_.avatars]:gap-2.25 flex-1 flex flex-col overflow-auto">
     <header className="appbar flex items-center gap-3 flex-none min-h-17 p-[14px_19px_12px] justify-between
       [@media(max-height:500px)]:min-h-13.25 [@media(max-height:500px)]:py-1.5">
       <Brand />
       <LanguageSelect language={language} onChange={onLanguage} label={t.language} />
     </header>
-    <form className="flex flex-col min-h-0 max-w-110 w-full m-auto p-[14px_clamp(22px,7vw,32px)_28px] flex-none
-      motion-safe:animate-[enter_230ms_var(--ease)]" onSubmit={async event => {
+    <form className="flex flex-col min-h-0 max-w-110 w-full m-auto p-[14px_clamp(16px,5vw,24px)_24px] flex-none
+      motion-safe:animate-[enter_160ms_var(--ease)]" onSubmit={async event => {
       event.preventDefault();
       setBusy(true);
       try { await onSave({ ...value, language }); } finally { setBusy(false); }
     }}>
-      <ProfileFields welcome value={{ ...value, language }} username={snapshot.username} t={t}
+      <h1 className="text-[24px] leading-tight m-0">{t.welcome}</h1>
+      <p className="text-muted mt-2 mb-6 leading-relaxed">{t.welcomeBody}</p>
+      <ProfileFields value={{ ...value, language }} username={snapshot.username} t={t}
         patch={fields => setValue(current => ({ ...current, ...fields }))} />
       <Button className="primary [&.rt-Button]:w-full [&.rt-Button]:h-11.5 [&.rt-Button]:mbs-7" size="3" type="submit" loading={busy} disabled={!value.name.trim() || busy}>
         {t.start}<ArrowRightIcon className="forward" />

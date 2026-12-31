@@ -211,6 +211,9 @@ pub fn set_settings(app: AppHandle, state: AppState<'_>, mut settings: Settings)
     {
         return Err("invalid network settings".into());
     }
+    if let MessageSize::Pixels(size) = settings.message_size {
+        settings.message_size = MessageSize::Pixels(size.clamp(12, 24));
+    }
     settings.name = settings.name.trim().to_owned();
     settings.personal.first_name = settings.personal.first_name.trim().to_owned();
     settings.personal.last_name = settings.personal.last_name.trim().to_owned();

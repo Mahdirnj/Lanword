@@ -528,7 +528,9 @@ fn notify(
     } else {
         sender
     };
-    let _ = app.emit("lanword-banner", (peer, &title, &body));
+    if !settings.disable_message_banners {
+        let _ = app.emit("lanword-banner", (peer, &title, &body));
+    }
     if !alerts::notifications(&settings) {
         return Ok(());
     }

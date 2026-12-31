@@ -76,7 +76,7 @@ export function RecipientDialog({ mode, people, language, t, onClose, onDone, ro
           <div className="max-h-[min(185px,29vh)] overflow-y-auto [border:1px_solid_var(--line)] rounded-[10px]" role="group" aria-label={t.selectPeople}>
             {roster.map(({ contact, presence }) => <label key={contact.id} className="[&+&]:[border-block-start:1px_solid_var(--line)] has-data-disabled:cursor-default
               [&_.avatar-wrap]:[--diameter:29px] [&_.avatar-presence]:size-2.5 flex items-center gap-2 px-2.5 py-1.75
-              cursor-pointer hover:bg-subtle focus-within:bg-subtle">
+              cursor-pointer hover:bg-subtle focus-within:bg-subtle has-[[data-state=checked]]:bg-soft">
               <Checkbox checked={everyone || selection.includes(contact.id)} disabled={everyone || busy}
                 onCheckedChange={checked => setSelected(current => checked
                   ? [...current, contact.id] : current.filter(id => id !== contact.id))} />

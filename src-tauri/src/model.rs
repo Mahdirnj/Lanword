@@ -72,6 +72,7 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     pub double_click_tray: bool,
     pub disable_notifications: bool,
+    pub disable_message_banners: bool,
     pub tray_toggle: bool,
     pub private_notifications: bool,
     pub download_directory: Option<std::path::PathBuf>,
@@ -132,10 +133,14 @@ impl Personal {
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MessageSize {
-    Small,
     #[default]
+    Auto,
+    // Preserve the presets saved by older clients.
+    Small,
     Normal,
     Large,
+    #[serde(untagged)]
+    Pixels(u8),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -240,4 +245,34 @@ pub fn valid_peer(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn chat_display_preferences_round_trip() {
+        let defaults = Settings::default();
+        assert!(matches!(defaults.message_size, MessageSize::Auto));
+        assert!(!defaults.disable_message_banners);
+        for size in ["small", "normal", "large", "auto"] {
+            let legacy: Settings = serde_json::from_value(serde_json::json!({
+                "messageSize": size, "disableNotifications": true
+            }))
+            .unwrap();
+            assert!(!legacy.disable_message_banners);
+            assert_eq!(serde_json::to_value(legacy).unwrap()["messageSize"], size);
+        }
+        let custom = Settings {
+            message_size: MessageSize::Pixels(21),
+            disable_message_banners: true,
+            ..defaults
+        };
+        let saved = serde_json::to_vec(&custom).unwrap();
+        let restored: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(matches!(restored.message_size, MessageSize::Pixels(21)));
+        assert!(restored.disable_message_banners);
+        assert!(!restored.disable_notifications);
+    }
 }

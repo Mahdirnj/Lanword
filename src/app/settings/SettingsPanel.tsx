@@ -1,25 +1,26 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertDialog, Button, Flex, Select, Switch, Tabs, TextArea, TextField } from "@radix-ui/themes";
-import { CheckIcon, DesktopIcon, MoonIcon, SunIcon, ResetIcon } from "@radix-ui/react-icons";
-import { messageBubble, messageText, messageFooter } from "../ui";
+import { CheckIcon, DesktopIcon, MoonIcon, ResetIcon, SunIcon } from "@radix-ui/react-icons";
+import { chatFontSize, messageBubble, messageText, messageFooter } from "../ui";
 import { LanguageSelect, ProfileFields } from "../Preferences";
 import { strings } from "../strings";
 import type { Settings, Snapshot } from "../types";
 import { NetworkHealth, StorageUsage } from "./Diagnostics";
 import { SoundSettings } from "./SoundSettings";
 
-const optionList = "[border:1px_solid_var(--line)] rounded-[13px] px-[15px] mb-[13px]";
-const settingsLine = "flex items-center justify-between gap-3 min-h-10 [border-bottom:1px_solid_var(--line)] last:[border-bottom:none] text-[14px] leading-[1.45] px-0 py-[7px] [@media(max-width:355px)]:gap-1.5 [&_.rt-SwitchRoot]:flex-none [&_.rt-SelectTrigger]:text-[13px] [@media(max-width:355px)]:[&_.rt-SelectTrigger]:text-[12px]!";
-const sectionTitle = "m-0 mb-2 text-[14px] font-semibold text-muted";
+const sections = ["general", "account", "messages", "history", "alerts", "network", "files", "appearance", "hotkeys"] as const;
+const optionList = "mb-5";
+const settingsLine = "flex items-center justify-between gap-3 min-h-11 [border-bottom:1px_solid_var(--line)] last:[border-bottom:none] text-[14px] leading-[1.45] px-0 py-[7px] [@media(max-width:355px)]:gap-1.5 [&_.rt-SwitchRoot]:flex-none [&_.rt-SelectTrigger]:text-[13px] [@media(max-width:355px)]:[&_.rt-SelectTrigger]:text-[12px]!";
+const sectionTitle = "m-0 mb-1 text-[14px] font-bold text-accent-text";
 
 export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBackup, error }: {
   snapshot: Snapshot; error: string; value: Settings; onChange: (value: Settings) => void; onClose: () => void;
   onSave: (settings: Settings) => Promise<boolean>; onBackup: () => Promise<boolean>;
 }) {
   const t = strings[value.language];
+  const fa = value.language === "fa";
   const [busy, setBusy] = useState(false);
-  const sections = ["general", "account", "messages", "history", "alerts", "network", "files", "appearance", "hotkeys"] as const;
   const [tab, setTab] = useState<typeof sections[number]>("general");
   const [update, setUpdate] = useState<[string, boolean] | "error" | null>(null);
   const [backedUp, setBackedUp] = useState(false);
@@ -27,6 +28,8 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
   const [folderError, setFolderError] = useState("");
   const patch = (fields: Partial<Settings>) => onChange({ ...value, ...fields });
   const { network } = value;
+  const fontSize = chatFontSize(value.messageSize);
+  const calendarLabel = fa ? "تقویم" : "Calendar";
   const validNetwork = [network.udp, network.tcp].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)
     && Number.isInteger(network.timeoutMs) && network.timeoutMs >= 250 && network.timeoutMs <= 10000;
   const directory = value.downloadDirectory ?? snapshot.defaultDownloadDirectory;
@@ -45,7 +48,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
     }
   }
   const toggle = (label: string, key: "autostart" | "startHidden" | "hideTray" | "minimizeToTray" |
-    "doubleClickTray" | "disableNotifications" | "trayToggle" | "privateNotifications" |
+    "doubleClickTray" | "disableMessageBanners" | "disableNotifications" | "trayToggle" | "privateNotifications" |
     "statusAlerts" | "notifyWhenBusy" | "soundWhenBusy" | "autoReceive" |
     "alwaysOnTop" | "compactList" | "hidePreviews" | "reduceMotion" |
     "hideTime" | "showDate" | "ctrlEnter" | "preserveSpaces", inverted = false, disabled = false) =>
@@ -77,23 +80,20 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
     finally { setBusy(false); }
   }
 
-  return <main className="preferences [@media(max-width:650px)]:grid-cols-[68px_minmax(0,1fr)] grid grid-cols-[196px_minmax(0,1fr)] h-full">
+  return <main className="preferences [@media(max-width:650px)]:grid-cols-[56px_minmax(0,1fr)] grid grid-cols-[196px_minmax(0,1fr)] h-full">
     <nav className="[@media(max-width:650px)]:px-1.5 [@media(max-width:650px)]:py-2.5 overflow-auto px-3 py-0 bg-canvas
       [border-inline-end:1px_solid_var(--line)]" aria-label={t.settings}>
       <h1 className="[@media(max-width:650px)]:hidden flex items-center m-0 h-16.5 flex-none text-[18px] font-[650] px-[13px]">{t.settings}</h1>
-      {sections.map(section => <button className="relative flex items-center w-full gap-3 px-3 py-0 min-h-11.5 [margin-block-end:4px] rounded-[11px]
-        text-[14px] font-medium hover:bg-surface group aria-[current=page]:text-accent-text
-        aria-[current=page]:bg-soft aria-[current=page]:font-[650] aria-[current=page]:before:[content:'']
-        aria-[current=page]:before:absolute aria-[current=page]:before:start-0 aria-[current=page]:before:h-5
-        aria-[current=page]:before:w-[3px] aria-[current=page]:before:rounded-[6px]
-        aria-[current=page]:before:bg-accent" type="button" key={section} aria-current={tab === section ? "page" : undefined}
-        title={t[section]} aria-label={t[section]} onClick={() => setTab(section)}>
-        <img className="motion-safe:[transition:transform_180ms_var(--ease)]
-          motion-safe:group-hover:transform-[translateY(-2px)_rotate(-5deg)] size-[29px]
-          [filter:drop-shadow(0_2px_2px_#14214320)]" src={"/art/settings/" + section + ".svg"} alt="" /><span className="[@media(max-width:650px)]:hidden">{t[section]}</span>
-      </button>)}
+      {sections.map(section => (
+        <button className="flex items-center w-full gap-3 px-3 min-h-10 mb-1 rounded-lg text-[14px] font-medium text-muted
+          [@media(max-width:650px)]:justify-center hover:bg-surface hover:text-ink aria-[current=page]:text-accent-text
+          aria-[current=page]:bg-soft aria-[current=page]:font-bold" type="button" key={section} aria-current={tab === section ? "page" : undefined}
+          title={t[section]} aria-label={t[section]} onClick={() => setTab(section)}>
+          <img className="size-6.5 flex-none" src={`/art/settings/${section}.svg`} alt="" /><span className="[@media(max-width:650px)]:hidden">{t[section]}</span>
+        </button>
+      ))}
     </nav>
-      <form className="[@media(max-width:650px)]:px-4 min-w-0 px-6.5 flex flex-col min-h-0 flex-1" onSubmit={async event => {
+      <form className="[@media(max-width:650px)]:px-3 min-w-0 px-6.5 flex flex-col min-h-0 flex-1" onSubmit={async event => {
         event.preventDefault();
         setBusy(true);
         try {
@@ -102,7 +102,7 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
       }}>
         <h2 className="flex items-center m-0 h-16.5 flex-none text-[21px] font-[650]">{t[tab]}</h2>
         <div className="settings-body has-[.profile-editor]:pb-1 flex-1 min-h-0 overflow-auto mx-[-5px] [padding:0_5px_12px]
-          motion-safe:animate-[enter_230ms_var(--ease)]" key={tab}>
+          motion-safe:animate-[enter_160ms_var(--ease)]" key={tab}>
           {tab === "account" && <>
             <ProfileFields value={value} username={snapshot.username} t={t} patch={patch} />
             <div className="[&_label]:grid [&_label]:gap-1.5 [&_label:last-child]:col-span-full [&_.rt-TextAreaRoot]:min-h-12
@@ -145,12 +145,12 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
               <div className="grid grid-cols-[repeat(3,1fr)] gap-2 mt-[9px]" role="group" aria-label={t.theme}>
                 {(["light", "dark", "system"] as const).map(theme => {
                   const Icon = theme === "light" ? SunIcon : theme === "dark" ? MoonIcon : DesktopIcon;
-                  return <button key={theme} type="button" className="p-[5px] rounded-[11px] [border:1px_solid_var(--control)] hover:border-ring aria-pressed:border-accent-text
+                  return <button key={theme} type="button" className="p-[5px] rounded-lg [border:1px_solid_var(--control)] hover:border-ring aria-pressed:border-accent-text
                     aria-pressed:[box-shadow:0_0_0_1px_var(--accent-text)]" aria-pressed={value.theme === theme}
                     onClick={() => patch({ theme })}>
-                    <span className="grid gap-[5px] px-[7px] py-[9px] bg-[#eef1f7] data-[theme=dark]:bg-[#181d29]
-                      data-[theme=dark]:[&_i:first-child]:bg-[#3d4960]
-                      data-[theme=system]:[background:linear-gradient(90deg,#eef1f7_50%,#181d29_50%)] rounded-[7px]" data-theme={theme} aria-hidden="true"><i className="w-[60%] h-[9px] rounded-[7px] bg-white [box-shadow:0_1px_3px_#11183b23]" /><i className="w-[60%] h-[9px] rounded-[7px] [justify-self:end] bg-mine [box-shadow:0_1px_3px_#11183b23]" /></span>
+                    <span className="grid gap-[5px] px-[7px] py-[9px] bg-(--preview-light) data-[theme=dark]:bg-(--preview-dark)
+                      data-[theme=dark]:[&_i:first-child]:bg-(--preview-bubble)
+                      data-[theme=system]:[background:linear-gradient(90deg,var(--preview-light)_50%,var(--preview-dark)_50%)] rounded-[7px]" data-theme={theme} aria-hidden="true"><i className="w-[60%] h-[9px] rounded-[7px] bg-white shadow-(--shadow-message)" /><i className="w-[60%] h-[9px] rounded-[7px] [justify-self:end] bg-mine shadow-(--shadow-message)" /></span>
                     <span className="flex items-center justify-center gap-[5px] text-[12px] mt-1.5"><Icon />{t[theme]}</span>
                   </button>;
                 })}
@@ -169,64 +169,86 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
               </div>
             </div>
             {toggle(value.language === "fa" ? "همیشه روی پنجره‌های دیگر" : "Always on top","alwaysOnTop")}
-            {(["calendar","wallpaper"] as const).map(field => {
-              const fa = value.language === "fa";
-              const choices = field === "calendar" ? ["default","persian","gregory"] : ["default","dots","grid","tint"];
-              const labels = field === "calendar" ? (fa ? ["بر اساس زبان","شمسی","میلادی"] : ["By language","Persian","Gregorian"]) :
-                (fa ? ["ساده","نقطه‌ای","شبکه‌ای","رنگی"] : ["Plain","Dots","Grid","Tint"]);
-              return <div key={field} className={settingsLine}>{field==="calendar" ? (fa?"تقویم":"Calendar") : (fa?"پس‌زمینه چت":"Chat background")}
-                <Select.Root value={value[field] || "default"} onValueChange={v=>patch({[field]:v==="default"?"":v})}>
-                  <Select.Trigger /><Select.Content>{choices.map((v,i)=><Select.Item key={v} value={v}>{labels[i]}</Select.Item>)}</Select.Content>
-                </Select.Root>
-              </div>;
-            })}
+            <div className={settingsLine}>{calendarLabel}
+              <Select.Root value={value.calendar || "default"} onValueChange={v => patch({ calendar: v === "default" ? "" : v })}>
+                <Select.Trigger aria-label={calendarLabel} />
+                <Select.Content>
+                  <Select.Item value="default">{fa ? "بر اساس زبان" : "By language"}</Select.Item>
+                  <Select.Item value="persian">{fa ? "شمسی" : "Persian"}</Select.Item>
+                  <Select.Item value="gregory">{fa ? "میلادی" : "Gregorian"}</Select.Item>
+                </Select.Content>
+              </Select.Root>
+            </div>
+            <fieldset className="m-0 p-0 py-3 min-w-0 [border:0] [border-bottom:1px_solid_var(--line)]">
+              <legend className="pt-3 px-0 font-semibold text-[13px]">{fa ? "پس‌زمینهٔ گفت‌وگو" : "Chat background"}</legend>
+              <div className="grid grid-cols-4 gap-2">
+                {["", "dots", "grid", "tint"].map((wallpaper, index) =>
+                  <button type="button" key={wallpaper} aria-pressed={(value.wallpaper || "") === wallpaper}
+                    onClick={() => patch({ wallpaper })}
+                    className="text-[12px] text-muted aria-pressed:text-accent-text aria-pressed:font-bold">
+                    <span data-wallpaper={wallpaper} className="block h-12 mb-1 bg-canvas rounded-md [border:1px_solid_var(--control)] hover:border-ring
+                      [[aria-pressed=true]>&]:border-ring [[aria-pressed=true]>&]:[box-shadow:0_0_0_1px_var(--ring)]" />
+                    {(fa ? ["ساده", "نقطه‌ای", "شبکه‌ای", "رنگی"] : ["Plain", "Dots", "Grid", "Tint"])[index]}
+                  </button>
+                )}
+              </div>
+            </fieldset>
             {toggle(t.compactList, "compactList")}
             {toggle(t.hidePreviews, "hidePreviews")}
             {toggle(t.reduceMotion, "reduceMotion")}
           </>}
           {tab === "messages" && <>
             <div className={optionList}>
-            <div className={settingsLine}><span>{t.layout}</span>
-              <Select.Root value={value.layout} onValueChange={layout => patch({ layout: layout as Settings["layout"] })}>
-                <Select.Trigger aria-label={t.layout} /><Select.Content position="popper" sideOffset={5} align="end">
-                  <Select.Item value="tabs">{t.tabs}</Select.Item><Select.Item value="separate">{t.separate}</Select.Item><Select.Item value="main">{t.main}</Select.Item>
-                </Select.Content>
-              </Select.Root>
-            </div>
+              <div className={settingsLine}><span>{t.layout}</span>
+                <Select.Root value={value.layout} onValueChange={layout => patch({ layout: layout as Settings["layout"] })}>
+                  <Select.Trigger aria-label={t.layout} /><Select.Content position="popper" sideOffset={5} align="end">
+                    <Select.Item value="tabs">{t.tabs}</Select.Item><Select.Item value="separate">{t.separate}</Select.Item><Select.Item value="main">{t.main}</Select.Item>
+                  </Select.Content>
+                </Select.Root>
+              </div>
               {toggle(t.ctrlSend, "ctrlEnter")}
               {toggle(t.trimEdges, "preserveSpaces", true)}
             </div>
             <div className={optionList}>
               {toggle(t.stamp, "hideTime", true)}
               {toggle(t.withDate, "showDate", false, value.hideTime)}
-              <div className={settingsLine}>{t.messageSize}
-                <Select.Root value={value.messageSize} onValueChange={size => patch({ messageSize: size as Settings["messageSize"] })}>
-                  <Select.Trigger aria-label={t.messageSize} />
-                  <Select.Content position="popper" sideOffset={5} align="end">{(["small", "normal", "large"] as const).map(size =>
-                    <Select.Item key={size} value={size}>{t[size]}</Select.Item>)}</Select.Content>
-                </Select.Root>
-              </div>
             </div>
-            <article className={`${messageBubble} w-fit mx-auto my-5.5 bg-subtle text-inherit [--caption:var(--muted)] rounded-es-[5px] max-w-[min(84%,470px)] [padding:9px_12px_6px]`}>
-              <p className={messageText} data-size={value.messageSize}>{t.sample}</p>
-              {!value.hideTime && <footer className={messageFooter}>{new Intl.DateTimeFormat(value.language, {
-                timeStyle: "short", dateStyle: value.showDate ? "short" : undefined,
-              }).format(new Date().setHours(9, 45))}</footer>}
-            </article>
+            <label className={settingsLine}>
+              {t.autoMessageSize}
+              <Switch checked={value.messageSize === "auto"} disabled={busy}
+                onCheckedChange={auto => patch({ messageSize: auto ? "auto" : 15 })} />
+            </label>
+            {typeof fontSize === "number" && <label className="grid gap-2 my-3">
+              <span className="flex items-center justify-between">{t.messageSize}
+                <bdi dir="ltr" className="tabular-nums text-accent-text font-semibold">{fontSize} px</bdi>
+              </span>
+              <input type="range" min={12} max={24} step={1} value={fontSize} aria-label={t.messageSize}
+                className="m-0 w-full h-6 accent-accent cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-ring" disabled={busy}
+                onChange={event => patch({ messageSize: event.currentTarget.valueAsNumber })} />
+            </label>}
+            <div className="my-3 p-3 rounded-lg bg-canvas" data-wallpaper={value.wallpaper}>
+              <article style={{ fontSize }} className={`${messageBubble} w-fit max-w-full bg-bubble [--caption:var(--muted)] rounded-es-[5px]`}>
+                <p className={messageText}>{t.sample}</p>
+                {!value.hideTime && <footer className={messageFooter}>{new Intl.DateTimeFormat(value.language, {
+                  timeStyle: "short", dateStyle: value.showDate ? "short" : undefined,
+                }).format(new Date().setHours(9, 45))}</footer>}
+              </article>
+            </div>
           </>}
           {tab === "alerts" && <Tabs.Root dir={value.language === "fa" ? "rtl" : "ltr"} defaultValue="notifications" className="[&_.rt-TabsList]:mb-4 [&_.rt-TabsTrigger]:text-[14px]">
             <Tabs.List aria-label={t.alerts}>
-              <Tabs.Trigger value="notifications">{t.windowsAlerts}</Tabs.Trigger>
+              <Tabs.Trigger value="notifications">{t.notifications}</Tabs.Trigger>
               <Tabs.Trigger value="sounds">{t.soundTab}</Tabs.Trigger>
             </Tabs.List>
             <Tabs.Content value="notifications" className={optionList}>
               {toggle(t.notify, "disableNotifications", true)}
-              {toggle(t.privacy, "privateNotifications", false, value.disableNotifications)}
+              {toggle(t.messageBanners, "disableMessageBanners", true)}
+              {toggle(t.privacy, "privateNotifications", false, value.disableNotifications && value.disableMessageBanners)}
               {toggle(t.statusAlerts, "statusAlerts", false, value.disableNotifications)}
-              {toggle(t.quietBusy, "notifyWhenBusy", true, value.disableNotifications)}
+              {toggle(t.quietBusy, "notifyWhenBusy", true, value.disableNotifications && value.disableMessageBanners)}
             </Tabs.Content>
             <Tabs.Content value="sounds">
-              <div className="[border:1px_solid_transparent] rounded-[13px] px-[15px] bg-canvas mb-4.5">
+              <div className="[border:1px_solid_transparent] rounded-lg px-[15px] bg-canvas mb-4.5">
                 <label className={`${settingsLine} cursor-pointer data-[disabled=true]:text-muted data-[disabled=true]:cursor-default`}><strong>{t.sounds}</strong>
                   <Switch checked={value.sounds.enabled}
                     onCheckedChange={enabled => patch({ sounds: { ...value.sounds, enabled } })} />
@@ -342,9 +364,9 @@ export function SettingsPanel({ snapshot, value, onChange, onClose, onSave, onBa
               searchWithF: false, emojiWithPeriod: false, attachWithO: false,
               sounds: { enabled: true, custom: {}, events: ["incomingMessage", "incomingFile", "transferComplete"] },
               statusAlerts: false, notifyWhenBusy: false, soundWhenBusy: false,
-              ctrlEnter: false, hideTime: false, showDate: false, preserveSpaces: false, messageSize: "normal",
+              ctrlEnter: false, hideTime: false, showDate: false, preserveSpaces: false, messageSize: "auto",
               autostart: false, startHidden: false, hideTray: false, minimizeToTray: false, doubleClickTray: false,
-              disableNotifications: false, trayToggle: false, privateNotifications: false, downloadDirectory: null })}>
+              disableNotifications: false, disableMessageBanners: false, trayToggle: false, privateNotifications: false, downloadDirectory: null })}>
             <ResetIcon /><span className="[@media(max-width:540px)]:hidden">{t.reset}</span>
           </Button>
           <Button type="button" color="gray" variant="soft" disabled={busy} onClick={onClose}>{t.cancelSettings}</Button>

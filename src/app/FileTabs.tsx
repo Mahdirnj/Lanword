@@ -97,18 +97,21 @@ export function FileTabs({peer,fa,t,calendar}:{peer:string;fa:boolean;t:Strings;
   }
   return <Tabs.Root className="file-library **:[[role=tablist]]:shrink-0" dir={fa?"rtl":"ltr"} value={tab} onValueChange={v=>{setTab(v);setLimit(24);setError(false);}}>
     <Tabs.List size="1">
-      <Tabs.Trigger value="media">{fa?"رسانه":"Media"} · {photos.length.toLocaleString(fa?"fa":"en")}</Tabs.Trigger>
-      <Tabs.Trigger value="files">{fa?"فایل‌ها":"Files"} · {files.length.toLocaleString(fa?"fa":"en")}</Tabs.Trigger>
+      <Tabs.Trigger value="media">{fa?"رسانه":"Media"} ({photos.length.toLocaleString(fa?"fa":"en")})</Tabs.Trigger>
+      <Tabs.Trigger value="files">{fa?"فایل‌ها":"Files"} ({files.length.toLocaleString(fa?"fa":"en")})</Tabs.Trigger>
     </Tabs.List>
     {error && <small className="block text-danger pbs-2" role="alert">{fa?"فایل باز نشد. پوشه را بررسی کنید.":"Cannot open file. Check its folder."}</small>}
     <Tabs.Content key={tab} value={tab} className="max-h-[min(46vh,360px)] overflow-y-auto px-0.5 py-2.5">
-      {!items.length && <p className="text-muted text-[13px] px-1 py-5.5 text-center">{fa?"موردی برای نمایش نیست":"Nothing shared yet"}</p>}
+      {!items.length && <p className="text-muted text-[13px] px-1 py-5.5 text-center">
+        {tab === "media" ? (fa ? "رسانه‌ای در این گفت‌وگو نیست." : "No media in this chat.")
+          : (fa ? "فایلی در این گفت‌وگو نیست." : "No files in this chat.")}
+      </p>}
       <div className={tab === "media" ? "grid grid-cols-[repeat(auto-fill,minmax(78px,1fr))] gap-1.25" : undefined}>
         {items.slice(0,limit).map(item=>{
           const name=item.file.name;
           const key=item.id+item.outgoing;
           const details=date.format(item.time)+" · "+fileSize(item.file.size);
-          return tab==="media" ? <button className="aspect-square bg-subtle rounded-[9px] overflow-hidden min-w-0 hover:[box-shadow:0_0_0_2px_var(--ring)]" type="button" key={key} title={name+" · "+details} aria-label={name} onClick={()=>open(item)}>
+          return tab==="media" ? <button className="aspect-square bg-subtle rounded-lg overflow-hidden min-w-0 hover:[box-shadow:0_0_0_2px_var(--ring)]" type="button" key={key} title={name+" · "+details} aria-label={name} onClick={()=>open(item)}>
             {image(item)?<Thumbnail item={item}/>:<bdi className="truncate block text-[11px] p-1.5">{name}</bdi>}
           </button> : <div className="flex items-center gap-1.5 px-1 rounded-lg hover:bg-subtle" key={key}>
             <button className="flex-1 flex items-center text-start gap-2.5 min-w-0 py-2.25 [&_svg]:size-4.75 [&_svg]:text-accent-text [&_svg]:flex-none" type="button" onClick={()=>open(item)} title={name}>

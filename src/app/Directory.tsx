@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChatOptionDialog, CompactMenu, type ChatOption } from "./ChatOptions";
 import { invoke } from "@tauri-apps/api/core";
 import { ContextMenu, Button, DropdownMenu, TextField } from "@radix-ui/themes";
-import { ChatBubbleIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, GlobeIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
+import { PlusIcon, ChevronDownIcon, Cross2Icon, DrawingPinIcon, MagnifyingGlassIcon, SpeakerOffIcon } from "@radix-ui/react-icons";
 import { presenceDot, Brand, Empty, GroupAvatar, ProfileAvatar, ToolButton, TypingIndicator } from "./ui";
 import { RecipientDialog } from "./RecipientDialog";
 import type { Strings } from "./strings";
@@ -58,7 +58,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
       data-[unread=true]:[&_time]:text-accent-text [&_.avatar-wrap]:cursor-pointer
       [&_.avatar-wrap]:rounded-[50%] [&_.avatar-wrap:hover]:[outline:2px_solid_var(--ring)]
       [&_.avatar-wrap:hover]:[outline-offset:2px] flex items-center gap-3 text-start w-full p-2.5 min-h-17
-      rounded-[12px] flex-none hover:bg-subtle active:bg-soft" data-unread={item.unread > 0} key={contact.id} type="button" onClick={e => {
+      rounded-lg flex-none hover:bg-subtle active:bg-soft" data-unread={item.unread > 0} key={contact.id} type="button" onClick={e => {
       if (!room && (e.target as Element).closest(".avatar-wrap")) setOption({item,kind:"profile"});
       else open(contact.id);
     }}>
@@ -72,7 +72,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
           ? <bdi>{item.last || t.file}</bdi> : room ? `${item.roomMembers?.toLocaleString(settings.language)} ${t.members}`
           : <>{t[item.presence]}{contact.username && <> · <bdi>{contact.username}</bdi></>}</>}</small>
       </span>
-      <span className="grid [justify-items:end] gap-[3px] text-muted text-[11px]">
+      <span className="grid [justify-items:end] gap-1 text-muted text-[12px] tabular-nums">
         {item.time !== null && <time>{new Date(item.time).toDateString() === today ? time.format(item.time) : date.format(item.time)}</time>}
         <span className="flex gap-1.5 items-center">
           {item.pinned && <DrawingPinIcon aria-label={t.pinned} />}
@@ -94,17 +94,40 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
   }
 
   return <main className="data-[compact=true]:[&_.person-row]:py-1 data-[compact=true]:[&_.person-row]:min-h-13
-    data-[compact=true]:[&_.person-row_.avatar-wrap]:[--diameter:34px]
+    data-[compact=true]:[&_.person-row_.avatar-wrap]:[--diameter:34px] data-[compact=true]:[&_.shared-icon]:size-8.5
     data-[compact=true]:[&_.person-copy]:gap-0 flex flex-col min-h-0 flex-1 w-full max-w-190 mx-auto
-    motion-safe:animate-[enter_230ms_var(--ease)]" data-compact={settings.compactList}>
+    motion-safe:animate-[enter_160ms_var(--ease)]" data-compact={settings.compactList}>
     {option && <ChatOptionDialog calendar={settings.calendar} option={option} close={()=>setOption(undefined)} fa={fa} t={t} />}
     {failed && <button className="inline-error" onClick={()=>setFailed(false)}>{t.failed} ×</button>}
-    <header className="flex items-center gap-3 flex-none min-h-17 [padding:14px_19px_12px] justify-between
+    <header className="flex items-center gap-3 flex-none min-h-15 px-4 [@media(max-width:400px)]:px-3 [@media(max-width:400px)]:gap-1 justify-between
       [@media(max-height:500px)]:min-h-[53px] [@media(max-height:500px)]:py-1.5">
       <Brand />
-      <ToolButton className="gear [&_img]:w-7 motion-safe:[&_img]:[transition:transform_230ms_var(--ease)] motion-safe:hover:[&_img]:transform-[rotate(30deg)]" label={t.settings} onClick={onSettings}>
-        <img src="/art/gear.png" alt="" />
-      </ToolButton>
+      <div className="flex items-center gap-1 [&_.rt-IconButton]:p-0 [&_.rt-IconButton]:box-border">
+        <button type="button" className="public-chat whitespace-nowrap inline-flex items-center gap-1.5 px-1.5 h-9 rounded-lg text-[13px] font-semibold hover:bg-soft hover:text-accent-text"
+          title={t.publicChat} aria-label={t.publicChat} aria-description={snapshot.publicUnread ? `${snapshot.publicUnread.toLocaleString(settings.language)} ${t.unread}` : undefined}
+          onClick={() => open(PUBLIC_CHAT)}>
+          <img className="size-6" src="/art/public.svg" alt="" />
+          <span className="[@media(max-width:385px)]:hidden">{t.publicChat}</span>
+          <span className="[@media(width>385px)]:hidden">{fa ? "عمومی" : "Public"}</span>
+          {snapshot.publicUnread > 0 && <span className="text-[11px] tabular-nums bg-accent text-white px-1 min-w-4.5 leading-4.5 rounded-full" dir="ltr" aria-hidden="true">
+            {snapshot.publicUnread > 99 ? "99+" : snapshot.publicUnread.toLocaleString(settings.language)}
+          </span>}
+        </button>
+        <ToolButton label={t.broadcast} aria-haspopup="dialog" onClick={event => {
+          dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("broadcast");
+        }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9" />
+          <circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none" />
+        </svg></ToolButton>
+        <ToolButton className="relative [&_.shared-icon]:size-8" label={t.createRoom} aria-haspopup="dialog" onClick={event => {
+          dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("room");
+        }}>
+          <GroupAvatar />
+          <span className="absolute bottom-0 end-0 rounded-full bg-accent text-white shadow-[0_0_0_1.5px_var(--surface)]">
+            <PlusIcon className="block size-3.5" />
+          </span>
+        </ToolButton>
+      </div>
     </header>
     <div className="[@media(max-width:390px)]:px-3 px-4.5 py-0">
       <TextField.Root className="people-search [@media(max-width:355px)]:[&_kbd]:hidden" placeholder={t.search} aria-label={t.search} ref={input}
@@ -115,41 +138,13 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
         }}>
         <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>
         <TextField.Slot>{query ? <ToolButton label={t.clear} onClick={() => { onQuery(""); input.current?.focus(); }}><Cross2Icon /></ToolButton>
-          : <kbd className="[font:11px_'Segoe_UI',sans-serif] text-muted [border:1px_solid_var(--control)] px-[5px] py-[1px] rounded-[5px]" dir="ltr">Ctrl {settings.searchWithF ? "F" : "K"}</kbd>}</TextField.Slot>
+          : <kbd className="text-[11px] font-sans text-muted [border:1px_solid_var(--control)] px-[5px] py-[1px] rounded-[5px]" dir="ltr">Ctrl {settings.searchWithF ? "F" : "K"}</kbd>}</TextField.Slot>
       </TextField.Root>
-      <div className="[@media(max-width:390px)]:gap-1 flex flex-wrap items-center justify-between gap-1.5 [margin:12px_0_5px]">
-        <div className="[@media(max-width:390px)]:[&:lang(fa)]:gap-[1px]
-          [@media(max-width:390px)]:[&:lang(en):has(span)_button]:px-[clamp(8px,10vw_-_24px,11px)]
-          [@media(max-width:390px)]:[&:lang(fa)_button]:text-[12px]
-          [@media(max-width:390px)]:[&:lang(fa)_button]:px-[clamp(4px,6vw_-_15px,8px)]
-          [@media(max-width:390px)]:[&:lang(fa)_button]:gap-[3px] flex items-center gap-[3px] flex-none
-          whitespace-nowrap" role="group" aria-label={t.chats}>
-          {filters.map(key => <button className="min-h-[31px] rounded-[8px] px-[11px] py-1 text-muted text-[13px] font-medium inline-flex items-center
-            gap-[5px] hover:bg-subtle aria-pressed:bg-soft aria-pressed:text-accent-text aria-pressed:font-semibold" key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>
-            {t[key]}{key === "unreadFilter" && unread > 0 && <span className="text-[11px] tabular-nums">{unread > 99 ? "99+" : unread.toLocaleString(settings.language)}</span>}
-          </button>)}
-        </div>
-        <div className="[&_.rt-IconButton]:size-[31px] [&_.rt-IconButton]:box-border [&_.rt-IconButton]:rounded-[8px]
-          [&_.rt-IconButton_svg]:size-4 [@media(max-width:390px)]:gap-[1px] [@media(max-width:390px)]:ps-[3px] flex
-          items-center gap-[3px] flex-none ms-auto ps-[5px] [border-inline-start:1px_solid_var(--line)]">
-          <ToolButton label={t.broadcast} aria-haspopup="dialog" onClick={event => {
-            dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("broadcast");
-          }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9" />
-            <circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none" />
-          </svg></ToolButton>
-          <ToolButton label={t.createRoom} aria-haspopup="dialog" onClick={event => {
-            dialogTrigger.current = event.currentTarget; setBroadcastQueued(false); setDialog("room");
-          }}><ChatBubbleIcon /></ToolButton>
-          <ToolButton className="relative overflow-visible" label={t.publicChat}
-            aria-description={snapshot.publicUnread > 0 ? `${snapshot.publicUnread.toLocaleString(settings.language)} ${t.unread}` : undefined}
-            onClick={() => open(PUBLIC_CHAT)}><GlobeIcon />
-            {snapshot.publicUnread > 0 && <span className="absolute [inset-block-start:-6px] end-0 pointer-events-none min-w-4 px-1 rounded-[10px] text-center
-              text-[10px] font-bold leading-4 tabular-nums bg-accent text-white [box-shadow:0_0_0_2px_var(--surface)]" dir="ltr" aria-hidden="true">
-              {snapshot.publicUnread > 99 ? "99+" : snapshot.publicUnread.toLocaleString(settings.language)}
-            </span>}
-          </ToolButton>
-        </div>
+      <div className="chat-filters flex mt-2 gap-3" role="group" aria-label={t.chats}>
+        {filters.map(key => <button className="flex-1 whitespace-nowrap h-9.5 flex items-center justify-center gap-1.5 text-muted text-[13px] font-medium
+          hover:text-ink aria-pressed:text-accent-text aria-pressed:font-bold" key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>
+          {t[key]}{key === "unreadFilter" && unread > 0 && <span className="text-[12px] tabular-nums text-accent-text">{unread > 99 ? "99+" : unread.toLocaleString(settings.language)}</span>}
+        </button>)}
       </div>
     </div>
     {dialog && <RecipientDialog mode={dialog} t={t} language={settings.language}
@@ -173,15 +168,17 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
       <ToolButton label={t.close} onClick={() => setBroadcastQueued(false)}><Cross2Icon /></ToolButton>
     </div>}
     {snapshot.networkError && <p className="inline-error" role="alert" title={snapshot.networkError}>{t.networkError}</p>}
-    <div className="flex-1 min-h-0 overflow-y-auto px-[9px] py-1.5 flex flex-col motion-safe:animate-[enter_230ms_var(--ease)]" key={filter}>
-      {items.length > 0 ? items.map(row) : search || filter !== "all"
-        ? <Empty type="search" title={t.nothing}>{search ? t.nothingBody : t.noResults}</Empty>
+    <div className="flex-1 min-h-0 overflow-y-auto px-2 py-1 flex flex-col motion-safe:animate-[enter_160ms_var(--ease)]" key={filter}>
+      {items.length > 0 ? items.map(row) : search
+        ? <Empty type="search" title={t.nothing}>{t.nothingBody}</Empty>
+        : filter === "pinned" ? <Empty type="pin" title={t.noPins}>{t.pinHint}</Empty>
+        : filter === "unreadFilter" ? <Empty type="read" title={t.noUnread}>{t.unreadHint}</Empty>
         : <Empty type="chat" title={t.noChats}>{t.noChatsBody}</Empty>}
     </div>
-    <footer className="account [&_.avatar-wrap]:[--diameter:39px] [&_.avatar-presence]:border-canvas
+    <footer className="account [&_.avatar-wrap]:[--diameter:39px]
       [@media(max-height:500px)]:py-[9px] flex items-center gap-3 [border-block-start:1px_solid_var(--line)]
-      bg-canvas px-5 py-3.5">
-      <ProfileAvatar person={settings} presence={settings.presence} />
+      bg-canvas px-4 py-2.5 [@media(max-width:355px)]:gap-1.5 [@media(max-width:355px)]:px-3">
+      <ProfileAvatar person={settings} />
       <div className="flex-1 grid min-w-0 gap-[3px]"><strong className="truncate min-w-0 text-[15px] font-semibold"><bdi>{settings.name}</bdi></strong><small className="truncate min-w-0 text-muted text-[13px]"><bdi>{snapshot.username}</bdi></small></div>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger><Button variant="ghost" color="gray" size="2" className="presence-menu">
@@ -195,6 +192,7 @@ export function Directory({ snapshot, t, open, onPresence, query, onQuery, onSet
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
+      <ToolButton label={t.settings} onClick={onSettings}><img className="size-6.5" src="/art/gear.png" alt="" /></ToolButton>
     </footer>
   </main>;
 }

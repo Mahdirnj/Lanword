@@ -33,6 +33,7 @@ export type ChatOption = { item: Conversation; kind: "mute" | "delete" | "profil
 export function ChatOptionDialog({ option, close, fa, t, calendar }: { calendar?:string; option:ChatOption; close:()=>void; fa:boolean; t:Strings }) {
   const { item,kind } = option;
   const person = item.contact;
+  const fullName = [person.personal.firstName, person.personal.lastName].join(" ").trim();
   const [failed,setFailed] = useState(false);
   const [busy,setBusy] = useState(false);
   async function apply(duration?: number) {
@@ -52,8 +53,8 @@ export function ChatOptionDialog({ option, close, fa, t, calendar }: { calendar?
         <div><strong dir="auto">{person.name || t.chatRoom}</strong>
           {person.username && <small><bdi>{person.username}</bdi> · {t[item.presence]}</small>}</div>
       </div>
-      {kind === "profile" && <div className="contact-details max-w-57.5 px-2.25 py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
-        <bdi>{[person.personal.firstName,person.personal.lastName].join(" ")}</bdi>
+      {kind === "profile" && (fullName || person.personal.about) && <div className="contact-details max-w-57.5 px-2.25 py-1.5 whitespace-pre-wrap wrap-anywhere text-[13px] [&_div]:text-muted [&_p]:m-0">
+        <bdi>{fullName}</bdi>
         <p dir="auto">{person.personal.about}</p>
       </div>}
       {kind==="profile" && <FileTabs peer={person.id} fa={fa} t={t} calendar={calendar}/>}

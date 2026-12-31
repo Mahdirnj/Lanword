@@ -33,7 +33,7 @@ export interface Settings {
   wallpaper: string;
   accent: "indigo" | "teal" | "violet" | "blue";
   preserveSpaces: boolean;
-  messageSize: "small" | "normal" | "large";
+  messageSize: "auto" | "small" | "normal" | "large" | number;
   name: string;
   avatar: number;
   photo: string | null;
@@ -47,6 +47,7 @@ export interface Settings {
   minimizeToTray: boolean;
   doubleClickTray: boolean;
   disableNotifications: boolean;
+  disableMessageBanners: boolean;
   trayToggle: boolean;
   privateNotifications: boolean;
   downloadDirectory: string | null;

@@ -27,7 +27,7 @@ button:disabled { @apply cursor-default; }
 button:focus-visible, summary:focus-visible { @apply [outline:2px_solid_var(--ring)] outline-offset-2; }
 button, .avatar-wrap { @apply select-none; }
 img { @apply block [-webkit-user-drag:none]; }
-::selection { @apply bg-[#6479ea] text-white; }
+::selection { @apply bg-accent text-white; }
 ::-webkit-scrollbar { @apply size-1.5; }
 ::-webkit-scrollbar-thumb { @apply bg-control rounded-xl; }
 
@@ -43,45 +43,44 @@ img { @apply block [-webkit-user-drag:none]; }
 /* Theme and shared controls */
 :root {
   color-scheme: light;
-  --canvas: #f4f6fb;
+  --preview-light: #edf0f4;
+  --preview-dark: #141518;
+  --preview-bubble: #292d33;
+  --canvas: var(--preview-light);
   --surface: #fff;
-  --subtle: #f2f4f9;
-  --line: #e2e6ef;
-  --control: #cdd4e0;
-  --ink: #172036;
-  --muted: #59667e;
-  --accent: #4255df;
-  --accent-text: #394cca;
-  --soft: #e9edff;
-  --mine: #4054d6;
-  --bubble: white;
+  --subtle: #f3f5f7;
+  --line: #e2e6eb;
+  --control: #c8cfd8;
+  --ink: #181d26;
+  --muted: #596372;
+  --accent: #4154bf;
+  --bubble: var(--surface);
   --danger: #b32946;
-  --ring: #5267ec;
-  --font: "Segoe UI Variable", "Segoe UI", "Vazirmatn Variable", "Segoe UI Emoji", sans-serif;
+  --font: "Vazirmatn Variable", system-ui, sans-serif;
   --ease: cubic-bezier(.22,.75,.22,1);
+  --shadow-message: 0 1px 2px #131c2a15;
+  --shadow-control: 0 2px 6px #131c2a0d;
+  --shadow-overlay: 0 1px 3px #131c2a12, 0 6px 18px #131c2a1a;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #10131b;
-  --surface: #181c26;
-  --subtle: #232938;
-  --line: #2b3140;
-  --control: #414b60;
-  --ink: #f1f3fc;
-  --muted: #a4afc6;
-  --accent: #5366ec;
-  --accent-text: #aab8ff;
-  --soft: #2b355e;
-  --mine: #4256ce;
-  --bubble: #222939;
+  --canvas: var(--preview-dark);
+  --surface: #1d1f23;
+  --subtle: #282b30;
+  --line: #32353b;
+  --control: #494e57;
+  --ink: #f2f4f7;
+  --muted: #acb3bf;
+  --bubble: var(--preview-bubble);
   --danger: #ff9aaf;
-  --ring: #a2aeff;
+  --shadow-message: 0 1px 2px #0003;
+  --shadow-control: 0 2px 6px #0002;
+  --shadow-overlay: 0 2px 4px #0003, 0 6px 18px #0004;
 }
-:root[lang="fa"] { --font: "Vazirmatn Variable", "Segoe UI", "Segoe UI Emoji", sans-serif; }
 .radix-themes { @apply [--default-font-family:var(--font)] [--heading-font-family:var(--font)] [--cursor-button:pointer] [--cursor-switch:pointer] bg-surface text-ink text-[14px]; }
-.radix-themes .rt-SelectTrigger { @apply rounded-[9px] bg-surface text-ink [box-shadow:inset_0_0_0_1px_var(--control)] gap-2.5; }
+.radix-themes .rt-SelectTrigger { @apply rounded-lg bg-surface text-ink [box-shadow:inset_0_0_0_1px_var(--control)] gap-2.5; }
 .radix-themes .rt-SelectTrigger:is(:hover, [data-state="open"]) { @apply bg-subtle [box-shadow:inset_0_0_0_1px_var(--accent)]; }
-.radix-themes :is(.rt-SelectContent, .rt-DropdownMenuContent) { @apply bg-surface text-ink [border:1px_solid_var(--line)] rounded-xl min-w-[max(158px,var(--radix-select-trigger-width,0px))] [box-shadow:0_8px_26px_#050b201f,0_2px_6px_#050b2012]; }
+.radix-themes :is(.rt-SelectContent, .rt-DropdownMenuContent) { @apply bg-surface text-ink [border:1px_solid_var(--line)] rounded-lg min-w-[max(158px,var(--radix-select-trigger-width,0px))] shadow-(--shadow-overlay); }
 .radix-themes :is(.rt-SelectItem, .rt-DropdownMenuItem) { @apply min-h-8.5 rounded-[7px] text-[13px] font-medium; }
 .radix-themes :is(.rt-SelectItem, .rt-DropdownMenuItem)[data-state="checked"] { @apply text-accent-text bg-soft font-semibold; }
 .radix-themes :is(.rt-SelectItem, .rt-DropdownMenuItem)[data-highlighted] { @apply bg-subtle text-ink; }
@@ -89,17 +88,64 @@ img { @apply block [-webkit-user-drag:none]; }
 :root[data-accent=teal] { --accent: #08736d; }
 :root[data-accent=blue] { --accent: #1264b1; }
 :root[data-accent=violet] { --accent: #6942bd; }
-:root[data-accent]:not([data-accent=indigo]) .radix-themes {
+.radix-themes {
   --accent-text: var(--accent-11);
-  --ring: var(--accent-9);
+  --ring: var(--accent-11);
   --soft: var(--accent-3);
   --mine: var(--accent);
+  --on-mine: color-mix(in srgb, white 90%, var(--mine));
+}
+.radix-themes :is(.rt-DialogContent, .rt-AlertDialogContent, .rt-PopoverContent, .rt-ContextMenuContent) {
+  @apply bg-surface text-ink rounded-xl shadow-(--shadow-overlay) [border:1px_solid_var(--line)];
+}
+.radix-themes .rt-BaseDialogContent > h2 {
+  @apply text-[18px] font-bold mb-1.5;
+}
+.radix-themes .rt-BaseDialogContent > h2 + p {
+  @apply text-muted leading-relaxed;
+}
+.radix-themes .rt-Button { @apply rounded-lg; }
+.radix-themes .rt-IconButton:enabled:is(:hover, [data-state=open]) {
+  @apply text-accent-text bg-soft;
+}
+.chat-filters { border-bottom: 1px solid var(--line); }
+.chat-filters button[aria-pressed=true] { box-shadow: inset 0 -2px var(--ring); }
+.person-row time { @apply leading-4; }
+.person-row[data-unread=true] time { @apply font-semibold; }
+.person-row:is(:hover, :focus-visible) .avatar-presence { border-color: var(--subtle); }
+.date-divider::before, .date-divider::after {
+  content: "";
+  @apply h-px w-12 bg-control;
+}
+.people-search.rt-TextFieldRoot:focus-within {
+  box-shadow: 0 0 0 3px var(--soft), inset 0 0 0 1px var(--ring);
+}
+.composer:focus-within { box-shadow: 0 0 0 3px var(--soft); }
+[data-wallpaper=dots] {
+  background-image: radial-gradient(var(--control) 1px, transparent 1px);
+  background-size: 17px 17px;
+}
+[data-wallpaper=grid] {
+  --grid-line: color-mix(in srgb, var(--control) 28%, transparent);
+  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+[data-wallpaper=tint] { background-color: var(--soft); }
+:root[dir=rtl] :is(input, textarea)[dir=auto]:placeholder-shown { direction: rtl; }
+@media (width <= 390px) {
+  .public-chat { @apply gap-1 px-1.5; }
+}
+@media (width <= 385px) {
+  .public-chat { @apply gap-1 px-1 text-[12px]; }
+  .brand { @apply text-[18px] gap-1; }
+  .public-chat img { @apply size-5; }
+  .preferences footer .rt-Button { @apply px-2 text-[12px]; }
 }
 :root[data-reduce-motion] *, :root[data-reduce-motion] *::before, :root[data-reduce-motion] *::after {
   @apply [transition:none]! animate-none! scroll-auto!;
 }
 
-:where(.radix-themes) .rt-IconButton { @apply size-8.5 m-0 rounded-[10px] text-muted; }
+:where(.radix-themes) .rt-IconButton { @apply size-8.5 m-0 rounded-lg text-muted; }
 :where(.rt-IconButton) > svg { @apply size-4.5; }
 .chat-header .rt-IconButton { @apply size-8 p-0; }
 @media (width <= 420px) {
@@ -109,13 +155,12 @@ img { @apply block [-webkit-user-drag:none]; }
 @media (width > 420px) {
   .radix-themes .chat-menu-tools { display: none; }
 }
-.rt-IconButton.gear { @apply size-9.5 -me-1; }
-.rt-Button.primary, .rt-Button.send-button { @apply bg-accent text-white font-semibold rounded-[10px] [box-shadow:inset_0_1px_0_#ffffff35,inset_0_-1px_1px_#18248b55,0_2px_4px_#172b7314]; }
-.rt-Button.primary:enabled:hover, .rt-Button.send-button:enabled:hover { @apply bg-[#354acb]; }
+.rt-Button.primary, .rt-Button.send-button { @apply bg-accent text-white font-semibold rounded-lg shadow-(--shadow-control); }
+.rt-Button.primary:enabled:hover, .rt-Button.send-button:enabled:hover { background: color-mix(in srgb, var(--accent) 87%, black); }
 .rt-Button.primary:disabled, .rt-Button.send-button:disabled { @apply bg-subtle text-muted [box-shadow:none]; }
 .rt-Button.primary svg { @apply size-4.5; }
 .inline-error { @apply text-danger text-[13px] mx-4 my-1.25 text-center; }
-.people-search.rt-TextFieldRoot, .name-field.rt-TextFieldRoot { @apply [--text-field-height:40px] rounded-[11px] [background:var(--subtle)] [box-shadow:none]; }
+.people-search.rt-TextFieldRoot, .name-field.rt-TextFieldRoot { @apply [--text-field-height:40px] rounded-lg [background:var(--subtle)] [box-shadow:none]; }
 .people-search .rt-TextFieldSlot, .name-field .rt-TextFieldSlot { @apply px-[12px_9px] text-muted; }
 .people-search .rt-TextFieldSlot:last-child { @apply px-[3px_9px]; }
 .people-search .rt-TextFieldInput { @apply min-w-0 text-ellipsis; }
@@ -136,12 +181,12 @@ img { @apply block [-webkit-user-drag:none]; }
 .name-field.rt-TextFieldRoot { @apply mt-1.75 [--text-field-height:44px] [box-shadow:inset_0_0_0_1px_var(--control)] [background:var(--surface)]; }
 [dir="rtl"] .back-button svg, [dir="rtl"] .forward, [dir="rtl"] .send-button svg { @apply transform-[scaleX(-1)]; }
 
-.file-tooltip.rt-TooltipContent { @apply z-4 bg-subtle [border:1px_solid_var(--control)] px-2 py-1.25 rounded-[7px] [box-shadow:0_3px_12px_#080f2b25]; }
+.file-tooltip.rt-TooltipContent { @apply z-4 bg-subtle [border:1px_solid_var(--control)] px-2 py-1.25 rounded-[7px] shadow-(--shadow-overlay); }
 .file-tooltip .rt-TooltipText { @apply text-ink text-[12px] leading-[1.4]; }
 .file-tooltip .rt-TooltipArrow { @apply fill-subtle; }
-.composer-row > .rt-IconButton, .composer-row > .send-button { @apply size-(--composer-control) m-0 p-0 rounded-[10px]; }
+.composer-row > .rt-IconButton, .composer-row > .send-button { @apply size-(--composer-control) m-0 p-0 rounded-lg; }
 .composer-row > .rt-IconButton:focus-visible, .composer-row > .send-button:focus-visible { @apply -outline-offset-2; }
-.emoji-panel.rt-PopoverContent { @apply p-2.25 rounded-[15px]; }
+.emoji-panel.rt-PopoverContent { @apply p-2.25 rounded-xl; }
 
 .compact-menu.rt-ContextMenuContent { @apply w-[min(226px,calc(100vw-16px))] min-w-0 max-h-[calc(100dvh-16px)] overflow-auto animate-none; }
 .compact-menu .reaction-picker { @apply grid grid-cols-8 gap-0; }
@@ -150,28 +195,21 @@ img { @apply block [-webkit-user-drag:none]; }
 .gallery.rt-DialogContent { @apply w-[94vw] max-w-[94vw] p-3; }
 
 /* Motion */
-@keyframes chat-in {
-  from { transform: translateY(4px); opacity: .84; }
-  to { transform: none; opacity: 1; }
-}
-
 @keyframes enter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes message-in {
-  from { opacity: 0; transform: translateY(4px) scale(.98); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes icon-in {
-  from { opacity: 0; transform: translateY(5px) rotate(-5deg) scale(.92); }
+  from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  button, .composer, .shell, .chat-header, .account, .preferences { @apply [transition:background-color_175ms_var(--ease),color_150ms_ease,border-color_175ms_ease,box-shadow_175ms_ease,opacity_150ms_ease]; }
+  .radix-themes :is(.rt-DialogContent, .rt-AlertDialogContent)[data-state=open] {
+    animation: enter 150ms ease-out;
+  }
+  button, .composer, .people-search, .shell, .chat-header, .account, .preferences { @apply [transition:background-color_175ms_var(--ease),color_150ms_ease,border-color_175ms_ease,box-shadow_175ms_ease,opacity_150ms_ease]; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { @apply animate-none! [transition:none]!; }
